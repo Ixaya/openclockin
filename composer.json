@@ -1,0 +1,30 @@
+{
+    "name": "ixaya/openclockin",
+    "description": "Reloj checador con evidencia de tiempo: sellado RFC 3161 y formato de NOM-151-SCFI-2016",
+    "type": "project",
+    "license": "AGPL-3.0-or-later",
+    "require": {
+        "php": "^8.2",
+        "ext-hash": "*"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^10.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "OpenClockIn\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "OpenClockIn\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "fixtures": "php tools/make-fixtures.php"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

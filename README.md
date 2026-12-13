@@ -3,8 +3,9 @@
 Free, open-source time clock for teams working under Mexican law. Every clock-in can be sealed with a
 **NOM-151-SCFI-2016** conservation receipt, so a shift can still be proven months later.
 
-> **Status: scope agreed, no code yet.** This repository holds the decision documents while the first
-> milestone is built. Nothing here is installable.
+> **Status: first module landed — the RFC 3161 time-stamp client — and nothing else is installable yet.**
+> This repository holds the decision documents plus the sealing core: a `TimeStampReq` builder and
+> `TimeStampResp`/`TSTInfo` parsers, tested against DER vectors produced by OpenSSL.
 
 ## What a NOM-151 seal does and does not do
 
@@ -31,6 +32,32 @@ Two consequences shape this product:
   HTTP API.
 - One instance per customer, PostgreSQL, backups, and a **sealing queue that survives the PSC being down**:
   the record is stored first, sealed when the authority answers.
+
+## Time stamps (RFC 3161)
+
+The sealing core is `src/Timestamp/`. It has no third-party runtime dependency: DER is encoded and decoded
+by hand, because the request has to carry the exact structure RFC 3161 defines and because the token has to
+be handed on verbatim (NOM-151 A.4.1).
+
+| Class | What it does |
+|---|---|
+| `TimeStampRequest` | DER of a `TimeStampReq` from a binary hash, the PSC policy OID and an optional nonce; `certReq` asks the PSC for its certificate. |
+| `TimeStampResponse` | Parses a `TimeStampResp`: `granted` / `grantedWithMods` / `rejection`, `failInfo`, and the CMS token untouched. |
+| `TstInfo` | The five fields of A.4.2 (version, policy, imprint, `serialNumber`, `genTime`); unknown extensions are kept as raw bytes (A.7). |
+| `DigestAlgorithm` | SHA-1/256/384/512 with their OIDs; SHA-256 is the default (A.2.3). |
+
+`DerReader` / `DerWriter` (strict DER) and `Oid` are the supporting pieces.
+
+Requirements: PHP 8.2 with `ext-hash`. OpenSSL is only needed to regenerate the test vectors.
+
+```
+composer install
+composer test      # PHPUnit; no network, no PSC involved
+composer fixtures  # regenerates fixtures/ with openssl; see fixtures/README.md
+```
+
+Not here yet, by design: HTTP transport to the PSC, verification of the token signature (A.5.1), and the
+re-stamping extensions.
 
 ## Documents
 
