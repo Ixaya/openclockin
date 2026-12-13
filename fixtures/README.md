@@ -18,7 +18,7 @@ volver a leerlo o si su propia verificación no pasa.
 
 | Fichero | Bytes | Qué es |
 |---|---|---|
-| `payload.bin` | 36 | El contenido que se sella en los vectores: `marca-de-entrada-2026-12-13T08:00:00Z` |
+| `payload.bin` | 37 | El contenido que se sella en los vectores: `marca-de-entrada-2026-12-13T08:00:00Z` |
 | `request-sha256.der` | 65 | `TimeStampReq` de `openssl ts -query`: SHA-256, política `1.2.3.4.1`, `certReq`, sin nonce |
 | `response-granted.der` | 2666 | `TimeStampResp` concedida y firmada por la TSA de pruebas |
 | `token-granted.der` | 2657 | El `TimeStampToken` CMS de la anterior, aislado con `-token_out` |
