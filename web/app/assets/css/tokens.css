@@ -1,0 +1,149 @@
+/* ==========================================================================
+   ixaya.org — design tokens
+   --------------------------------------------------------------------------
+   The only visual source of truth for the ixaya.org static site.
+   Plain CSS custom properties: no preprocessor, no @import, no url(), no
+   webfont, no icon font, no framework. Load it once, before any component
+   stylesheet, and consume the variables as they are:
+
+       <link rel="stylesheet" href="/design/tokens.css">
+
+   Do not hard-code colours, sizes or spacing in components, and do not
+   over-tune these values per page. If a value is wrong, it is wrong here,
+   for everybody: report it, do not fork it.
+
+   Brand values are the ones measured in the Ixaya brand assets
+   (marca/README.md): blue #2E4E6A, ink #121B24, ivory #F5F3EE.
+   Every contrast pair used by the templates is measured in design/spec.md
+   §4, reproducible with `python3 tools/contrast.py`.
+   ========================================================================== */
+
+:root {
+  /* Declared light on purpose: the page is paper, the command block is ink.
+     Registering the scheme keeps form controls, scrollbars and spellcheck
+     marks from flipping to dark mode behind our back. */
+  color-scheme: light;
+
+  /* ---------------------------------------------------------------------
+     1. Colour — base
+     Three brand colours plus one paper white. Nothing else enters the
+     palette; status colour is the only tint, and it is a text colour.
+     --------------------------------------------------------------------- */
+  --ix-ink: #121b24;              /* brand ink, 16.94:1 on paper */
+  --ix-ivory: #f5f3ee;            /* brand ivory, 15.68:1 with ink */
+  --ix-blue: #2e4e6a;             /* brand blue, 8.48:1 on paper */
+  --ix-paper: #fdfcf9;            /* page ground */
+
+  /* 2. Colour — surfaces */
+  --ix-color-bg: var(--ix-paper);
+  --ix-color-surface-sunken: var(--ix-ivory);
+  --ix-color-surface-ink: var(--ix-ink);
+
+  /* 3. Colour — text */
+  --ix-color-text: var(--ix-ink);
+  --ix-color-text-muted: #556069;   /* 6.27:1 on paper, 5.80:1 on ivory */
+  --ix-color-link: var(--ix-blue);
+  --ix-color-attention: #7a4a00;    /* pending / declared-only labels */
+
+  /* 4. Colour — lines and focus */
+  --ix-color-rule: #d9d8d2;         /* decorative hairline only (1.39:1) */
+  --ix-color-rule-strong: #8c8b81;  /* the only line allowed as a boundary
+                                       of a control: 3.34:1 on paper */
+  --ix-color-focus: #345f90;        /* focus ring on light surfaces */
+  --ix-color-focus-on-ink: var(--ix-ivory);
+
+  /* 5. Colour — on the ink surface (command block) */
+  --ix-color-on-ink: var(--ix-ivory);
+  --ix-color-on-ink-muted: #bfbcb4;
+  --ix-color-on-ink-accent: #9fc0de;
+  --ix-color-on-ink-link: #bfd4e8;
+
+  /* 6. Colour — text selection */
+  --ix-color-selection-bg: #dce5ee;
+  --ix-color-selection-text: var(--ix-ink);
+
+  /* ---------------------------------------------------------------------
+     7. Typography
+     System stack only: the site ships zero font bytes and makes zero
+     requests. Character comes from scale, weight and rhythm.
+     --------------------------------------------------------------------- */
+  --ix-font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --ix-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", "DejaVu Sans Mono", monospace;
+
+  --ix-text-sm: 0.875rem;   /* 14px — labels, meta, tables */
+  --ix-text-md: 1rem;       /* 16px — dense UI, table cells */
+  --ix-text-lg: 1.0625rem;  /* 17px — body copy */
+  --ix-text-xl: 1.25rem;    /* 20px — lead paragraph, card name */
+  --ix-text-2xl: 1.5rem;    /* 24px — section heading */
+  --ix-text-display: clamp(1.75rem, 1.3rem + 2vw, 2.75rem); /* 28 → 44px */
+
+  --ix-leading-display: 1.08;
+  --ix-leading-tight: 1.3;
+  --ix-leading-normal: 1.55;
+  --ix-leading-prose: 1.65;
+
+  --ix-tracking-display: -0.022em;
+  --ix-tracking-tight: -0.011em;
+  --ix-tracking-label: 0.08em;   /* uppercase labels only */
+
+  --ix-weight-regular: 400;
+  --ix-weight-medium: 500;
+  --ix-weight-bold: 650;
+
+  /* ---------------------------------------------------------------------
+     8. Space — 4px base, no half steps
+     --------------------------------------------------------------------- */
+  --ix-space-1: 0.25rem;   /*  4px */
+  --ix-space-2: 0.5rem;    /*  8px */
+  --ix-space-3: 0.75rem;   /* 12px */
+  --ix-space-4: 1rem;      /* 16px */
+  --ix-space-5: 1.5rem;    /* 24px */
+  --ix-space-6: 2rem;      /* 32px */
+  --ix-space-7: 3rem;      /* 48px */
+  --ix-space-8: 4rem;      /* 64px */
+  --ix-space-9: 6rem;      /* 96px */
+
+  /* ---------------------------------------------------------------------
+     9. Layout
+     Breakpoints are the three widths every template is measured at
+     (480 / 768 / 1024). They are NOT tokens: a custom property cannot be
+     used inside a @media query, so a token would be a trap. Use the literal
+     values listed in design/spec.md §5.
+     --------------------------------------------------------------------- */
+  --ix-container: 68rem;    /* 1088px — outer content box */
+  --ix-reading: 40rem;      /* 640px  — 68–72 characters at 17px */
+  --ix-gutter: clamp(1.25rem, 4vw, 2.5rem);
+
+  /* ---------------------------------------------------------------------
+     10. Radius — the site is square. 2px exists so the ink block does not
+     look like a cut-out; nothing else is rounded.
+     --------------------------------------------------------------------- */
+  --ix-radius-sm: 2px;
+
+  /* ---------------------------------------------------------------------
+     11. Elevation — hairlines, not shadows. This is the only shadow the
+     system allows; it is the sticky header separating from the page.
+     --------------------------------------------------------------------- */
+  --ix-shadow-hairline: 0 1px 0 var(--ix-color-rule);
+
+  /* ---------------------------------------------------------------------
+     12. Borders and targets
+     --------------------------------------------------------------------- */
+  --ix-border-hairline: 1px;
+  --ix-tap-target: 2.75rem;   /* 44px — primary navigation and rows */
+
+  /* ---------------------------------------------------------------------
+     13. Motion — colour and rule only, never position
+     --------------------------------------------------------------------- */
+  --ix-duration-fast: 120ms;
+  --ix-ease-out: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Motion is a preference, not a decoration: remove it when asked. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ix-duration-fast: 0ms;
+  }
+}
