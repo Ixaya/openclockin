@@ -3,8 +3,10 @@
 Free, open-source time clock for teams working under Mexican law. Every clock-in can be sealed with a
 **NOM-151-SCFI-2016** conservation receipt, so a shift can still be proven months later.
 
-> **Status: scope agreed, no code yet.** This repository holds the decision documents while the first
-> milestone is built. Nothing here is installable.
+> **Status: scope agreed, first milestone in progress.** The append-only ledger, its
+> deterministic canonicalization and the chain verifier exist and are tested; the clock UI,
+> the RFC 3161 client and the sealing queue are not merged yet. Nothing here is installable
+> as an end-user product.
 
 ## What a NOM-151 seal does and does not do
 
@@ -37,6 +39,33 @@ Two consequences shape this product:
 | File | What it is |
 |---|---|
 | `docs/SCOPE.md` | Scope of v1, with the norm cited by numeral (in Spanish; it is a decision document). |
+| `docs/EVIDENCE.md` | Evidence chain design: append-only ledger, deterministic canonicalization, how the hash is recomputed years later (in Spanish). |
+
+## Running it
+
+Requirements: PHP 8.2 with `pdo_pgsql`, PostgreSQL 16 or newer, Composer.
+
+```sh
+composer install
+export DATABASE_URL=postgres://user:pass@127.0.0.1:5432/openclockin
+php bin/migrate status      # list migrations and whether they are applied
+php bin/migrate up          # create the schema
+php bin/migrate down --steps=1
+php bin/migrate reset       # revert everything
+composer test               # the suite creates and drops its own databases
+```
+
+To check an existing ledger (mark → canonical document → hash → time stamp):
+
+```sh
+OPENCLOCKIN_TSA_CAFILE=/path/to/psc-ca.pem php bin/verify-chain
+php bin/verify-chain --punch=<uid> --json
+```
+
+`bin/verify-chain` exits with 1 when anything does not add up. Token signatures are checked
+with `openssl ts -verify`, not with our own code: if `openssl` is missing or no CA file is
+configured, the seal is reported as *not verified* rather than as good.
+
 
 ## Licence
 

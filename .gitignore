@@ -1,0 +1,8 @@
+/vendor/
+/.phpunit.cache/
+*.log
+.env
+.phpunit.result.cache
+fixtures/local-tsa/tsa.key
+fixtures/local-tsa/serial
+fixtures/local-tsa/*.tsq

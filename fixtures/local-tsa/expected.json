@@ -1,0 +1,28 @@
+{
+    "note": "TSA local de pruebas, generada por scripts/make-fixtures.sh. No es un PSC.",
+    "punch": {
+        "uid": "3f1c9f3a-6c2b-4c2e-9e0d-2b7a5c1d8e4f",
+        "worker_code": "EMP-001",
+        "site_code": "MTY-01",
+        "shift_date": "2026-12-13",
+        "kind": "in",
+        "occurred_at": "2026-12-13T14:03:07.123456Z",
+        "origin": "web"
+    },
+    "record_hash": "749d740f0c64242eb52f097d264e138327f161fdbead152a6e68c1a4929085bd",
+    "seal": {
+        "token": "punch.token.der",
+        "message_imprint": "749d740f0c64242eb52f097d264e138327f161fdbead152a6e68c1a4929085bd",
+        "policy_oid": "1.2.3.4.1",
+        "serial_number": "3",
+        "gen_time": "2026-12-13T07:47:09.000000Z",
+        "tsa_cert": "tsa.crt"
+    },
+    "refresh": {
+        "token": "refresh.token.der",
+        "message_imprint": "67ed35c1ab722829cf059bb7241d10552ad69b9ca71a99f8dd749e71793692c8",
+        "policy_oid": "1.2.3.4.1",
+        "serial_number": "4",
+        "gen_time": "2026-12-13T07:47:09.000000Z"
+    }
+}
