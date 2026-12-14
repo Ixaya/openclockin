@@ -1,0 +1,128 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * php bin/verify-chain [--json] [--punch=UID]
+ *
+ * Recorre el registro y comprueba marca → documento canónico → hash → sello (y, si
+ * existen, refrendos y correcciones). Sale con código 1 si algo no cuadra.
+ */
+
+use OpenClockIn\ChainVerifier;
+use OpenClockIn\Db;
+use OpenClockIn\OpensslTimestamp;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$asJson = false;
+$onlyPunch = null;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if ($argument === '--json') {
+        $asJson = true;
+    } elseif (str_starts_with($argument, '--punch=')) {
+        $onlyPunch = substr($argument, 8);
+    } elseif ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/verify-chain [--json] [--punch=UID]\n");
+        exit(0);
+    } else {
+        fwrite(STDERR, "argumento desconocido: {$argument}\n");
+        exit(2);
+    }
+}
+
+try {
+    $pdo = Db::fromEnv();
+    $verifier = new ChainVerifier($pdo, new OpenClockIn\PunchCanonicalizer(), OpensslTimestamp::fromEnvironment());
+    $report = $verifier->verifyAll();
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+
+if ($onlyPunch !== null) {
+    $report['punches'] = array_values(array_filter(
+        $report['punches'],
+        static fn (array $punch): bool => $punch['uid'] === $onlyPunch,
+    ));
+    $report['failures'] = array_values(array_filter(
+        $report['failures'],
+        static fn (string $failure): bool => str_starts_with($failure, $onlyPunch . ':'),
+    ));
+}
+
+if ($asJson) {
+    fwrite(STDOUT, json_encode($report, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+    exit($report['failures'] === [] ? 0 : 1);
+}
+
+fwrite(STDOUT, "OpenClockIn · verificación de la cadena de evidencia\n\n");
+
+foreach ($report['punches'] as $punch) {
+    printf(
+        "marca %s  %-12s %s  %s@%s\n",
+        $punch['uid'],
+        $punch['kind'],
+        $punch['occurred_at'],
+        $punch['worker_code'],
+        $punch['site_code'],
+    );
+
+    foreach ($punch['checks'] as $check) {
+        printf("  %-22s %s  %s\n", $check['name'], $check['ok'] ? 'OK  ' : 'FALLA', $check['detail']);
+    }
+
+    if ($punch['seal'] !== null) {
+        printf(
+            "  %-22s %s  serial=%s política=%s genTime=%s\n",
+            'sello',
+            'OK  ',
+            $punch['seal']['serial_number'],
+            $punch['seal']['policy_oid'],
+            $punch['seal']['gen_time'],
+        );
+    } else {
+        printf("  %-22s %s  %s\n", 'sello', '—   ', 'sin constancia (pendiente de sellado)');
+    }
+
+    foreach ($punch['seal_refreshes'] as $refresh) {
+        printf("  %-22s %s  refrendo %s\n", 'refrendo', 'OK  ', $refresh['uid']);
+    }
+
+    if ($punch['correction'] !== null) {
+        printf(
+            "  %-22s %s  «%s» por %s → marca %s\n",
+            'corrección',
+            'OK  ',
+            $punch['correction']['reason'],
+            $punch['correction']['author'],
+            $punch['correction']['replaces_uid'],
+        );
+    }
+
+    fwrite(STDOUT, "\n");
+}
+
+if ($report['failures'] !== []) {
+    fwrite(STDOUT, "FALLOS\n");
+    foreach ($report['failures'] as $failure) {
+        fwrite(STDOUT, '  - ' . $failure . "\n");
+    }
+    fwrite(STDOUT, "\n");
+}
+
+$plural = static fn (int $count, string $singular, string $pluralForm): string
+    => sprintf('%d %s', $count, $count === 1 ? $singular : $pluralForm);
+
+printf(
+    "resumen: %s, %s, %s, %s — %s\n",
+    $plural($report['totals']['punches'], 'marca', 'marcas'),
+    $plural($report['totals']['corrections'], 'corrección', 'correcciones'),
+    $plural($report['totals']['seals'], 'sello', 'sellos'),
+    $plural($report['totals']['seal_refreshes'], 'refrendo', 'refrendos'),
+    $plural(count($report['failures']), 'fallo', 'fallos'),
+);
+
+exit($report['failures'] === [] ? 0 : 1);

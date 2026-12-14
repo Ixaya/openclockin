@@ -1,0 +1,75 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * php bin/migrate [status|up|down|reset] [--steps=N]
+ *
+ * Sin argumentos aplica todas las migraciones pendientes.
+ */
+
+use OpenClockIn\Db;
+use OpenClockIn\Migrator;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$command = 'up';
+$steps = null;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if (str_starts_with($argument, '--steps=')) {
+        $steps = (int) substr($argument, 8);
+        continue;
+    }
+    if ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/migrate [status|up|down|reset] [--steps=N]\n");
+        exit(0);
+    }
+    $command = $argument;
+}
+
+$migrator = new Migrator(Db::fromEnv(), dirname(__DIR__) . '/db/migrations');
+
+try {
+    switch ($command) {
+        case 'status':
+            foreach ($migrator->status() as $migration) {
+                printf(
+                    "%s  %s %s\n",
+                    $migration['version'],
+                    $migration['applied'] ? 'aplicada ' : 'pendiente',
+                    $migration['name'],
+                );
+            }
+            break;
+
+        case 'up':
+            $ran = $migrator->up();
+            fwrite(STDOUT, $ran === []
+                ? "nada que aplicar\n"
+                : 'aplicadas: ' . implode(', ', $ran) . "\n");
+            break;
+
+        case 'down':
+            $reverted = $migrator->down($steps ?? 1);
+            fwrite(STDOUT, $reverted === []
+                ? "nada que revertir\n"
+                : 'revertidas: ' . implode(', ', $reverted) . "\n");
+            break;
+
+        case 'reset':
+            $reverted = $migrator->reset();
+            fwrite(STDOUT, $reverted === []
+                ? "nada que revertir\n"
+                : 'revertidas: ' . implode(', ', $reverted) . "\n");
+            break;
+
+        default:
+            fwrite(STDERR, "comando desconocido: {$command}\n");
+            exit(2);
+    }
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: ' . $e->getMessage() . "\n");
+    exit(1);
+}

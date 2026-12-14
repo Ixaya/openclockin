@@ -1,0 +1,127 @@
+# Cadena de evidencia del fichaje
+
+Documento de diseño del registro. Lo que aquí se escribe es lo que el código hace; si
+alguna vez difieren, manda este documento y el código está mal.
+
+> **Alcance.** Esta pieza deja el modelo de datos y la garantía de inmutabilidad. **No**
+> implementa el sellado ni la cola de sellado (otra pieza del producto), y **no** hay PSC
+> contratado: los tokens de `fixtures/local-tsa/` los genera una TSA local de pruebas y no
+> valen como constancia.
+
+## 1 · La regla que manda
+
+Una corrección **no borra ni edita una marca: crea otra marca**.
+
+Si una marca se pudiera editar en sitio, la evidencia no valdría nada: no habría forma de
+distinguir la marca que se hizo de la marca que alguien dejó escrita después. Por eso:
+
+- `punch` es *append-only*: la base rechaza `UPDATE`, `DELETE` y `TRUNCATE` con un error
+  explícito (SQLSTATE `42501`, mensaje `append-only: …`), y lo rechaza también para el
+  dueño de la tabla y para el superusuario, porque es un trigger y no un permiso.
+- Corregir es un `INSERT` de una marca nueva con `supersedes_uid` apuntando a la anterior,
+  más una fila en `punch_correction` con autor, motivo y el hash de lo corregido.
+- «Marca corregida» **no** es una columna que se actualiza: es estado derivado, y se lee en
+  la vista `punch_status` (`is_corrected`, `superseded_by_uid`). Escribirlo en la fila
+  original habría exigido un `UPDATE`, que es justo lo que no se permite.
+
+`punch_correction` también es append-only, y sólo admite **una corrección por marca**: la
+cadena es lineal (marca → corrección → corrección), sin ramas. Una segunda corrección de la
+misma marca se rechaza; se corrige el último eslabón.
+
+## 2 · Qué guarda cada marca
+
+| Campo | Para qué |
+|---|---|
+| `uid` | Identificador de la marca, **generado por la aplicación** (uuid v4). No es una secuencia: entra en el hash, así que no puede depender de la base. |
+| `occurred_at` | Instante del servidor, en UTC, con microsegundos. La hora del dispositivo nunca decide. |
+| `origin` | `web`, `terminal` o `api`. |
+| `shift_date` | Día de trabajo; entra en el hash, por eso es columna propia y no se deduce del turno. |
+| `canonical` | El documento canónico **exacto** que se hasheó, en texto. |
+| `record_hash` | SHA-256 del documento canónico. |
+| `seal` | La constancia (token CMS RFC 3161) vive en la tabla `seal`, una por marca; los refrendos en `seal_refresh`. |
+
+Guardar el documento y el hash juntos no es redundancia: permite comprobar en la propia base
+que `record_hash = sha256(canonical)` (trigger de la migración `0002`), sin ejecutar código
+de la aplicación, y permite que dentro de diez años cualquiera pueda rehacer el cálculo sin
+adivinar qué se serializó.
+
+## 3 · Canonicalización determinista
+
+El documento de una marca es este objeto JSON, serializado así:
+
+```json
+{"canon":"openclockin/punch/v1","kind":"in","occurred_at":"2026-12-13T14:03:07.123456Z","origin":"web","punch_uid":"3f1c9f3a-6c2b-4c2e-9e0d-2b7a5c1d8e4f","shift_date":"2026-12-13","site_code":"MTY-01","supersedes":null,"worker_code":"EMP-001"}
+```
+
+Reglas, todas obligatorias:
+
+1. **Claves ordenadas** por bytes ascendentes en todos los niveles.
+2. **Sin espacios** ni saltos de línea.
+3. **Todo lo no ASCII escapado** (`\u00f3`): los bytes no dependen del codificador ni de la
+   plataforma.
+4. **Sin floats**: un número con coma flotante serializado de otra forma produce otro hash,
+   así que se rechazan (`CanonicalJson` lanza excepción).
+5. **Sin datos de la base**: nada de `id`, `worker_id`, `site_id`, `created_at` ni número de
+   transacción. Lo que identifica a la persona es `worker_code`, y al centro, `site_code`.
+   Por eso **el mismo registro hashea igual en dos bases distintas**.
+6. **Versión explícita** (`canon`): si algún día cambia el formato, cambia el valor de
+   `canon`, y los hashes viejos se siguen verificando con la versión vieja. Ese es el
+   mecanismo que permite recalcularlos años después.
+
+La corrección tiene su propio documento:
+
+```json
+{"author":"supervisor@ixaya.com","canon":"openclockin/correction/v1","corrected_at":"2026-12-13T15:00:00.000000Z","correction_uid":"…","reason":"Llegó 14:03 y marcó hasta 14:05","replaces_punch_uid":"…","supersedes_hash":"<sha256 de la marca corregida>","supersedes_punch_uid":"…"}
+```
+
+`supersedes_hash` es el eslabón: la corrección se compromete con el hash de lo que corrigió.
+Si alguien reconstruyera la marca original, la corrección dejaría de cuadrar.
+
+**Limitación conocida y deliberada:** el texto del motivo no se normaliza a NFC. Se guarda
+tal como lo escribió el autor y se escapa el no ASCII, de modo que los bytes son estables,
+pero dos escrituras distintas del mismo texto (con distinta composición Unicode) darían
+hashes distintos. Normalizar requeriría `ext-intl`, y entonces el hash dependería de la
+extensión instalada en el servidor que recalcula. Se prefiere esto a un verificador que
+funciona en un servidor y falla en otro.
+
+## 4 · Sello, refrendo y paquete de evidencia
+
+- `seal` guarda el `TimeStampToken` **tal cual llegó** (A.4.1: sin reescribirlo), con sus
+  cinco campos de A.4.2 (versión, OID de política, huella, `serialNumber` y `genTime`) y el
+  SHA-256 del token para detectar que nadie lo cambió.
+- La base impone que `seal.message_imprint` **sea** el `punch.record_hash` (A.2.2: al PSC se
+  le manda la huella de la marca, y tiene que ser esa).
+- `seal_refresh` refrenda (A.4.2.f) el token ya emitido: su `message_imprint` es el SHA-256
+  de **ese token**, no el de la marca. Lo impone la base igual que en `seal`.
+- `evidence_bundle` registra cada paquete emitido (documento canónico + hash + sello +
+  refrendos + correcciones) con su propio SHA-256. Cada descarga queda también inmutable.
+
+## 5 · Cómo se comprueba
+
+`bin/verify-chain` recorre el registro y comprueba, por cada marca:
+
+1. que el documento guardado sea canónico;
+2. que el documento **se reconstruya** desde las columnas de la fila;
+3. que su SHA-256 sea el `record_hash` guardado;
+4. que el sello comprometa **ese** hash;
+5. que el token guardado sea íntegro (`sha256`) y que **openssl** lo valide con
+   `openssl ts -verify -token_in -digest <hash>` — es decir, no nos creemos a nosotros
+   mismos: la verificación externa la hace una implementación que no escribimos;
+6. que el refrendo selle el token anterior;
+7. que la corrección apunte al hash vigente de la marca que corrige.
+
+Sale con código 1 si algo no cuadra, y `--json` para automatizarlo.
+
+Hay tres cosas que la base **no** puede comprobar sola y se dicen en voz alta:
+- que el documento canónico coincida con las columnas más allá de identidad, tipo, origen y
+  día (el trigger valida esos; el resto lo rehace `bin/verify-chain`);
+- que el token comprometa la huella (sólo quien sepa CMS, aquí openssl);
+- que el token venga de un PSC acreditado (eso lo da el certificado, y se pasa con
+  `OPENCLOCKIN_TSA_CAFILE`).
+
+## 6 · Despliegue
+
+Los triggers protegen también al dueño de la tabla, pero conviene que la aplicación no sea
+dueña de nada: el rol de la aplicación debería tener `INSERT`, `SELECT` y `REFERENCES` sobre
+`punch`, `punch_correction`, `seal`, `seal_refresh` y `evidence_bundle`, y nada más. Un
+`REVOKE` no protege al dueño; el trigger sí, y por eso están los dos.
