@@ -2,7 +2,7 @@
     "name": "ixaya/openclockin",
     "description": "Free, open-source time clock with NOM-151-SCFI-2016 conservation receipts (RFC 3161).",
     "type": "project",
-    "license": "AGPL-3.0-or-later",
+    "license": "AGPL-3.0",
     "require": {
         "php": "^8.2",
         "ext-hash": "*",
