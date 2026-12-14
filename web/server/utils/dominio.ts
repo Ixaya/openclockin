@@ -3,9 +3,10 @@
  *
  * Esta capa existe para que la interfaz se pueda probar de punta a punta sin el
  * servidor PHP todavía. Guarda en memoria, dentro de un solo proceso, y NO es la
- * base de datos del producto: el modelo append-only real vive en PostgreSQL y lo
- * construye la tarjeta `t_54e157d4` (backend-dev). El contrato que consume la
- * interfaz está en `docs/API-CONTRACT.md`.
+ * base de datos del producto: el modelo append-only real vive en PostgreSQL y está en
+ * `feat/punch-ledger` (backend-dev, commit a68f39e). El contrato que consume la
+ * interfaz está en `docs/API-CONTRACT.md`, y la forma canónica del hash **no** se
+ * define aquí: se replica del ledger (ver `registroCanonico()`).
  *
  * Reglas que sí se respetan aquí, porque son de producto y no de pila:
  *  · La hora que manda es la del servidor, en UTC. La del dispositivo no entra.
@@ -59,6 +60,8 @@ export interface Marca {
 
 export interface Trabajador {
   id: string
+  /** Código estable del trabajador. Es el `worker_code` que entra en el hash. */
+  codigo: string
   nombre: string
   centroId: string
   /** SHA-256 del PIN. Nunca se guarda el PIN en claro. */
@@ -69,7 +72,11 @@ export interface Trabajador {
 
 export interface Centro {
   id: string
+  /** Código estable del centro. Es el `site_code` que entra en el hash. */
+  codigo: string
   nombre: string
+  /** Zona horaria del centro: fija el día de trabajo (`shift_date`). */
+  zona: string
   /** Segmento del enlace/QR de la terminal. */
   token: string
 }
@@ -179,34 +186,123 @@ function sellar(hash: string, activo: boolean, intentos = 1): Sello {
 /* --------------------------------------------------------------- canónica */
 
 /**
- * Forma canónica del registro que se hashea. Ordenada por clave y sin nada que
- * dependa de la base (sin id autoincremental), para poder recalcular el hash
- * años después. La forma definitiva la fija `t_54e157d4`.
+ * Documento canónico v1 del registro. **No se define aquí**: la especificación es
+ * del ledger aprobado (`feat/punch-ledger`, commit a68f39e), en
+ * `src/PunchCanonicalizer.php` y `docs/EVIDENCE.md` §3. Esto es la réplica de la
+ * misma serialización, para que el hash que pinta la confirmación sea el que el
+ * ledger guardaría para la misma marca. Si cambia una coma, cambia `canon`.
  */
-export function registroCanonico(
-  marca: Pick<
-    Marca,
-    'trabajadorId' | 'centroId' | 'tipo' | 'origen' | 'servidorUtc' | 'corrigeA' | 'motivoCorreccion'
-  >
-): string {
-  const campos: Record<string, string> = {
-    centro: marca.centroId,
-    origen: marca.origen,
-    servidor_utc: marca.servidorUtc,
-    tipo: marca.tipo,
-    trabajador: marca.trabajadorId
+export const CANON = 'openclockin/punch/v1'
+
+/** Los seis tipos de la interfaz, con el nombre que usa el ledger. */
+export const KIND: Record<TipoMarca, string> = {
+  entrada: 'in',
+  salida: 'out',
+  comida_inicio: 'meal_start',
+  comida_fin: 'meal_end',
+  pausa_inicio: 'break_start',
+  pausa_fin: 'break_end'
+}
+
+/** Los nueve campos del documento, con el nombre que tienen en el JSON hasheado. */
+export interface DocumentoCanonico {
+  kind: string
+  /** `Y-m-d\TH:i:s.u\Z`: UTC y siempre seis decimales. */
+  occurredAt: string
+  origin: Origen
+  /** uuid v4 generado por la aplicación: entra en el hash, no es una secuencia. */
+  punchUid: string
+  /** Día de trabajo en la zona del centro. */
+  shiftDate: string
+  siteCode: string
+  /** uid de la marca que esta corrige; `null` si no es corrección. */
+  supersedes: string | null
+  workerCode: string
+}
+
+/**
+ * Instante en la forma canónica del ledger (`Y-m-d\TH:i:s.u\Z`). JavaScript sólo
+ * mide milisegundos, así que los tres decimales restantes son ceros: se trunca,
+ * nunca se inventa precisión.
+ */
+export function instanteCanonico(instante: Date | string): string {
+  const fecha = instante instanceof Date ? instante : new Date(instante)
+  if (Number.isNaN(fecha.getTime())) {
+    throw new TypeError(`instante no válido: ${String(instante)}`)
   }
-  if (marca.corrigeA) {
-    campos.corrige_a = marca.corrigeA
-    campos.motivo = marca.motivoCorreccion ?? ''
+  return fecha.toISOString().replace(/\.(\d{3})Z$/, '.$1000Z')
+}
+
+const ESCAPE_CORTO: Record<string, string> = {
+  '\b': '\\b',
+  '\t': '\\t',
+  '\n': '\\n',
+  '\f': '\\f',
+  '\r': '\\r'
+}
+
+function unidadUtf16(punto: number): string {
+  return `\\u${punto.toString(16).padStart(4, '0')}`
+}
+
+/**
+ * Cadena JSON con todo lo no ASCII escapado (`\u00f3`), igual que `CanonicalJson`
+ * del ledger: los bytes no pueden depender del codificador ni de la plataforma.
+ */
+function cadenaCanonica(texto: string): string {
+  let salida = ''
+  for (const caracter of texto) {
+    const punto = caracter.codePointAt(0) as number
+    if (caracter === '"') salida += '\\"'
+    else if (caracter === '\\') salida += '\\\\'
+    else if (ESCAPE_CORTO[caracter]) salida += ESCAPE_CORTO[caracter]
+    else if (punto < 0x20) salida += unidadUtf16(punto)
+    else if (punto > 0x7e) {
+      if (punto > 0xffff) {
+        const par = punto - 0x10000
+        salida += unidadUtf16(0xd800 + (par >> 10)) + unidadUtf16(0xdc00 + (par & 0x3ff))
+      } else salida += unidadUtf16(punto)
+    } else salida += caracter
   }
-  const ordenadas = Object.keys(campos).sort()
-  return JSON.stringify(
-    ordenadas.reduce<Record<string, string>>((acc, k) => {
-      acc[k] = campos[k] as string
-      return acc
-    }, {})
-  )
+  return `"${salida}"`
+}
+
+/**
+ * JSON canónico del ledger: claves ordenadas por bytes ascendentes, sin espacios,
+ * sin nada que dependa de la base y **sin números**: un float serializado de otra
+ * forma produciría otro hash, así que se rechaza en vez de formatearse.
+ */
+export function jsonCanonico(documento: Record<string, string | null>): string {
+  const partes = Object.keys(documento)
+    .sort()
+    .map((clave) => {
+      const valor = documento[clave]
+      if (valor === null) return `${JSON.stringify(clave)}:null`
+      if (typeof valor !== 'string') {
+        throw new TypeError(`El documento canónico no admite ${typeof valor} (clave "${clave}")`)
+      }
+      return `${JSON.stringify(clave)}:${cadenaCanonica(valor)}`
+    })
+  return `{${partes.join(',')}}`
+}
+
+/**
+ * Forma canónica del registro que se hashea: el documento v1 del ledger, ni más ni
+ * menos. Lo que no entra, y es deliberado: el motivo de la corrección (va en el
+ * documento `openclockin/correction/v1` del ledger) y cualquier dato de la base.
+ */
+export function registroCanonico(doc: DocumentoCanonico): string {
+  return jsonCanonico({
+    canon: CANON,
+    kind: doc.kind,
+    occurred_at: doc.occurredAt,
+    origin: doc.origin,
+    punch_uid: doc.punchUid,
+    shift_date: doc.shiftDate,
+    site_code: doc.siteCode,
+    supersedes: doc.supersedes,
+    worker_code: doc.workerCode
+  })
 }
 
 export function hashDe(canonico: string): string {
@@ -221,10 +317,17 @@ function pinHash(pin: string): string {
 
 function crearStore(): Store {
   const zona = 'America/Mexico_City'
-  const centro: Centro = { id: 'c-sucursal-centro', nombre: 'Sucursal Centro', token: 'sucursal-centro' }
+  const centro: Centro = {
+    id: 'c-sucursal-centro',
+    codigo: 'CDMX-01',
+    nombre: 'Sucursal Centro',
+    zona,
+    token: 'sucursal-centro'
+  }
   const trabajadores: Trabajador[] = [
     {
       id: 't-ana',
+      codigo: 'EMP-001',
       nombre: 'Ana Belén Ruiz',
       centroId: centro.id,
       pinHash: pinHash('1234'),
@@ -232,6 +335,7 @@ function crearStore(): Store {
     },
     {
       id: 't-omar',
+      codigo: 'EMP-002',
       nombre: 'Omar Cano',
       centroId: centro.id,
       pinHash: pinHash('2468'),
@@ -246,12 +350,20 @@ function crearStore(): Store {
   const [aA, aM, aD] = ayerLocal.split('-').map(Number) as [number, number, number]
 
   const marcas: Marca[] = []
+  const codigoDe = (trabajadorId: string): string => {
+    const encontrado = trabajadores.find((x) => x.id === trabajadorId)
+    if (!encontrado) throw new Error(`trabajador desconocido: ${trabajadorId}`)
+    return encontrado.codigo
+  }
   const añadir = (
     trabajadorId: string,
     tipo: TipoMarca,
     cuando: Date,
     extra: Partial<Pick<Marca, 'corrigeA' | 'autorCorreccion' | 'motivoCorreccion'>> = {}
   ): Marca => {
+    // El uid lo genera la aplicación (uuid v4): entra en el hash, así que no puede
+    // depender de la base ni ser una secuencia.
+    const id = randomUUID()
     const base = {
       trabajadorId,
       centroId: centro.id,
@@ -260,8 +372,19 @@ function crearStore(): Store {
       servidorUtc: cuando.toISOString(),
       ...extra
     }
-    const hash = hashDe(registroCanonico(base))
-    const marca: Marca = { id: randomUUID(), ...base, hash, sello: sellar(hash, true) }
+    const hash = hashDe(
+      registroCanonico({
+        kind: KIND[tipo],
+        occurredAt: instanteCanonico(cuando),
+        origin: base.origen,
+        punchUid: id,
+        shiftDate: diaLocal(centro.zona, cuando),
+        siteCode: centro.codigo,
+        supersedes: extra.corrigeA ?? null,
+        workerCode: codigoDe(trabajadorId)
+      })
+    )
+    const marca: Marca = { id, ...base, hash, sello: sellar(hash, true) }
     marcas.push(marca)
     return marca
   }
@@ -310,6 +433,11 @@ export function centros(): Centro[] {
 
 export function centroPorToken(token: string): Centro | undefined {
   return store().centros.get(token)
+}
+
+/** Centro por su id interno (para resolver su `codigo` y su zona al fichar). */
+export function centroPorId(id: string): Centro | undefined {
+  return centros().find((c) => c.id === id)
 }
 
 export function trabajador(id: string): Trabajador | undefined {
@@ -424,6 +552,16 @@ export function registrarMarca(entrada: EntradaRegistro): { marca: Marca; duplic
     return { marca: reciente, duplicada: true }
   }
 
+  const quien = trabajador(entrada.trabajadorId)
+  const sitio = centroPorId(entrada.centroId)
+  if (!quien || !sitio) {
+    throw new Error(
+      `fichaje sin trabajador o centro: ${entrada.trabajadorId} / ${entrada.centroId}`
+    )
+  }
+
+  // El uid lo genera la aplicación (uuid v4): entra en el hash.
+  const id = randomUUID()
   const base = {
     trabajadorId: entrada.trabajadorId,
     centroId: entrada.centroId,
@@ -431,9 +569,20 @@ export function registrarMarca(entrada: EntradaRegistro): { marca: Marca; duplic
     origen: entrada.origen,
     servidorUtc: ahora.toISOString()
   }
-  const hash = hashDe(registroCanonico(base))
+  const hash = hashDe(
+    registroCanonico({
+      kind: KIND[entrada.tipo],
+      occurredAt: instanteCanonico(ahora),
+      origin: entrada.origen,
+      punchUid: id,
+      shiftDate: diaLocal(sitio.zona, ahora),
+      siteCode: sitio.codigo,
+      supersedes: null,
+      workerCode: quien.codigo
+    })
+  )
   const marca: Marca = {
-    id: randomUUID(),
+    id,
     ...base,
     hash,
     sello: sellar(hash, s.selladoActivo)

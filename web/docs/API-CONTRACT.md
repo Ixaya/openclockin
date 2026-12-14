@@ -2,8 +2,8 @@
 
 Lo que la interfaz necesita del servidor. Aquí está implementado como **adaptador de
 referencia** en Nitro (`server/`), en memoria. La versión de producto es PHP 8.2 +
-PostgreSQL (`feat/punch-ledger`); esta lista es la que tiene que cumplir para que la
-pantalla funcione sin tocarla.
+PostgreSQL (`feat/punch-ledger`, aprobada en el commit `a68f39e`); esta lista es la que
+tiene que cumplir para que la pantalla funcione sin tocarla.
 
 ## Formas
 
@@ -18,7 +18,7 @@ interface Marca {
   etiqueta: string            // "salida", "fin de comida"… (lo pinta la interfaz)
   servidorUtc: string         // ISO 8601 en UTC: la hora que manda
   origen: Origen
-  hash: string                // SHA-256 hex del registro canónico
+  hash: string                // SHA-256 hex del documento canónico v1 (§Reglas.3)
   sello: {
     estado: EstadoSello
     folio: string | null      // serialNumber del TSTInfo
@@ -83,9 +83,41 @@ Reglas del servidor, no de la interfaz:
 1. La hora la pone el servidor (`new Date()` en el adaptador; `now()` de PostgreSQL en
    producción). Nunca llega del formulario.
 2. Una corrección no edita ni borra: es otra marca con `corrigeA`, `autor` y `motivo`.
-3. `hash = SHA-256` del registro canónico: JSON con claves ordenadas y sin nada que
-   dependa de la base (`centro`, `origen`, `servidor_utc`, `tipo`, `trabajador`, y
-   `corrige_a`+`motivo` si es corrección).
+3. `hash` es el **SHA-256 del documento canónico v1** del registro, no una forma
+   propia de la interfaz. La especificación es del ledger aprobado
+   (`feat/punch-ledger`, commit `a68f39e`):
+   [`src/PunchCanonicalizer.php`](https://github.com/Ixaya/openclockin/blob/a68f39e/src/PunchCanonicalizer.php)
+   y [`docs/EVIDENCE.md` §3](https://github.com/Ixaya/openclockin/blob/a68f39e/docs/EVIDENCE.md).
+   Nueve campos, claves ordenadas por bytes y sin espacios:
+
+   ```json
+   {"canon":"openclockin/punch/v1","kind":"in","occurred_at":"2026-12-13T14:03:07.123456Z","origin":"web","punch_uid":"<uuid v4>","shift_date":"2026-12-13","site_code":"MTY-01","supersedes":null,"worker_code":"EMP-001"}
+   ```
+
+   - `canon` es la versión del formato. Si cambia un byte del documento, cambia
+     `canon`, y los hashes viejos se siguen verificando con su versión vieja: eso es
+     lo que permite recalcularlos años después.
+   - `punch_uid` lo genera la aplicación (uuid v4) y **entra** en el hash; es el
+     `id` que viaja en `marca=<id>`.
+   - `occurred_at` en UTC con **microsegundos** (`…14:03:07.123456Z`), nunca la hora
+     del dispositivo.
+   - `shift_date` es el día de trabajo en la zona del centro; `site_code` y
+     `worker_code` son los **códigos estables** de centro y trabajador (`MTY-01`,
+     `EMP-001`), no los uuid de la base.
+   - `kind` es uno de `in`, `out`, `meal_start`, `meal_end`, `break_start`,
+     `break_end` — los seis tipos de arriba con el nombre que usa el ledger.
+   - `supersedes` es el `punch_uid` de la marca corregida, o `null`.
+   - Determinismo: sin floats, sin nada que dependa de la base (`id`, `worker_id`,
+     `site_id`, `created_at`, número de transacción), todo lo no ASCII escapado
+     (`\u00f3`) y el texto **sin normalizar** a NFC — normalizar ataría el hash a la
+     extensión `ext-intl` del servidor que lo recalcule.
+   - El motivo de una corrección **no** entra en este hash: va en su propio
+     documento, `openclockin/correction/v1` (`supersedes_hash` es el eslabón con lo
+     corregido).
+
+   El adaptador replica ese documento en `server/utils/dominio.ts`
+   (`registroCanonico()`) y `tests/canonico.test.mjs` lo ancla a un vector fijo del
+   ledger: el hex esperado está escrito en la prueba.
 4. Si el PSC no responde: la marca se guarda con `sello.estado = 'en_cola'`. La interfaz
    sólo dice «Sellada» con `estado = 'sellada'`.
 
@@ -102,8 +134,9 @@ Selector de demostración y cierre. `POST /salir` y `/t/<centro>/salir` exigen C
 
 ## Lo que falta decidir con `backend-dev`
 
-- **Forma canónica del hash**: aquí es un JSON con claves ordenadas. La tarjeta
-  `feat/punch-ledger` fija la definitiva; si cambia, sólo cambia `registroCanonico()`.
+La forma canónica del hash **ya no está pendiente**: es la v1 del ledger (§Reglas.3,
+`feat/punch-ledger` en `a68f39e`). Lo que sigue abierto entre esta interfaz y el backend:
+
 - **Autorización**: este adaptador confía en la cookie de sesión. En producción el rol
   (trabajador / supervisor / administrador) lo pone el backend PHP.
 - **Periodo**: aquí se sirven las últimas 40 marcas. El filtro por fechas y la paginación
