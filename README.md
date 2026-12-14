@@ -3,16 +3,11 @@
 Free, open-source time clock for teams working under Mexican law. Every clock-in can be sealed with a
 **NOM-151-SCFI-2016** conservation receipt, so a shift can still be proven months later.
 
-<<<<<<< HEAD
-> **Status: first module landed — the RFC 3161 time-stamp client — and nothing else is installable yet.**
-> This repository holds the decision documents plus the sealing core: a `TimeStampReq` builder and
-> `TimeStampResp`/`TSTInfo` parsers, tested against DER vectors produced by OpenSSL.
-=======
-> **Status: scope agreed, first milestone in progress.** The append-only ledger, its
-> deterministic canonicalization and the chain verifier exist and are tested; the clock UI,
-> the RFC 3161 client and the sealing queue are not merged yet. Nothing here is installable
-> as an end-user product.
->>>>>>> origin/feat/punch-ledger
+> **Status: v1 in progress — the sealing core, the ledger and the clock-in web piece are merged.**
+> In `main` today: the RFC 3161 client (`TimeStampReq` builder, `TimeStampResp` and `TSTInfo` parsers,
+> tested against DER vectors produced by OpenSSL), the append-only punch ledger with its deterministic
+> canonicalization and chain verifier, and the clock-in web piece. Not yet: the sealing queue, reports and
+> the PSC integration. **Nothing here is installable as an end-user product yet.**
 
 ## What a NOM-151 seal does and does not do
 
@@ -73,7 +68,7 @@ re-stamping extensions.
 | `docs/SCOPE.md` | Scope of v1, with the norm cited by numeral (in Spanish; it is a decision document). |
 | `docs/EVIDENCE.md` | Evidence chain design: append-only ledger, deterministic canonicalization, how the hash is recomputed years later (in Spanish). |
 
-## Running it
+## Install and run
 
 Requirements: PHP 8.2 with `pdo_pgsql`, PostgreSQL 16 or newer, Composer.
 
@@ -106,4 +101,4 @@ AGPL-3.0. This is a network service: whoever offers it to others has to publish 
 ## Name
 
 `OpenClockIn` — no trademark conflict found when it was chosen (GitHub, npm and the `.org`/`.com` domains
-checked). The repository is private until the first milestone exists.
+checked).
