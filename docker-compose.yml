@@ -149,9 +149,12 @@ services:
 networks:
   # Una sola red para los cuatro. `db` y `php` no publican puertos: sólo los alcanza nginx,
   # y el único puerto que se abre al exterior es el de nginx.
+  #
+  # Los nombres de red y volumen NO se fijan: Compose les pone delante el nombre del
+  # proyecto (`openclockin_interna`, `openclockin_db-data`). Fijarlos a mano haría que dos
+  # instalaciones en el mismo host se pisaran el volumen — y `down -v` de una borraría los
+  # datos de la otra.
   interna:
-    name: openclockin-interna
 
 volumes:
   db-data:
-    name: openclockin-db-data

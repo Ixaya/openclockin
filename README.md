@@ -92,7 +92,7 @@ What you get, and where:
 
 | Service | What it is | Reachable from outside? |
 |---|---|---|
-| `db` | PostgreSQL 17, data in the `openclockin-db-data` volume | no |
+| `db` | PostgreSQL 17, data in a volume named after the Compose project | no |
 | `php` | php-fpm with the HTTP layer (`public/index.php`) | no |
 | `nginx` | the only public door, on `${OPENCLOCKIN_PORT}` (8080 by default) | yes |
 | `web` | the Nuxt/Nitro interface (SSR) | no |
