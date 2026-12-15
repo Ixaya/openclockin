@@ -166,6 +166,23 @@ final class StaffTest extends LedgerTestCase
         self::assertSame('EMP-001', $renewed->workerCode);
     }
 
+    public function testAPersonCannotEndUpWithTwoAccounts(): void
+    {
+        $this->database->seedAccount('EMP-001', self::PASSWORD, 'worker');
+
+        $rejected = false;
+        try {
+            $this->database->pdo()->exec(
+                "INSERT INTO account (worker_id, code, role, password_hash)
+                 SELECT uid, 'EMP-001-bis', 'worker', 'x' FROM worker WHERE code = 'EMP-001'"
+            );
+        } catch (PDOException) {
+            $rejected = true;
+        }
+
+        self::assertTrue($rejected, 'una persona, una cuenta: dos harían salir la lista duplicada');
+    }
+
     public function testThePinCanBeReset(): void
     {
         $this->staff()->createWorker('EMP-007', 'Persona', '', Role::Worker, self::PASSWORD, '1111');

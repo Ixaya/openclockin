@@ -80,6 +80,11 @@ final class Session
         $token = bin2hex(random_bytes(32));
         $csrf = bin2hex(random_bytes(32));
 
+        // Aprovechar el alta de una sesión para tirar las caducadas. Crear sesión sólo pasa
+        // cuando el navegador no trae cookie, y el índice por `expires_at` lo hace barato;
+        // sin esto la tabla crecería para siempre.
+        $pdo->exec('DELETE FROM session WHERE expires_at < now()');
+
         $statement = $pdo->prepare(
             'INSERT INTO session (token_hash, csrf_token, expires_at)
              VALUES (sha256(convert_to(:token, \'UTF8\')), :csrf, now() + make_interval(secs => :lifetime))

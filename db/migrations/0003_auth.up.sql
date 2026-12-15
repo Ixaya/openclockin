@@ -61,3 +61,9 @@ COMMENT ON COLUMN session.csrf_token IS 'Token del formulario (_csrf). Se renuev
 CREATE UNIQUE INDEX session_token_hash_idx ON session (token_hash);
 CREATE INDEX session_account_idx ON session (account_uid);
 CREATE INDEX session_expires_idx ON session (expires_at);
+
+-- Una cuenta por persona: dos logins para el mismo `worker_code` harían que la lista de
+-- personas saliera duplicada y que «restablecer la contraseña» eligiera una al azar.
+-- Índice parcial y no restricción porque los administradores van con worker_id NULL y
+-- puede haber varios.
+CREATE UNIQUE INDEX account_worker_idx ON account (worker_id) WHERE worker_id IS NOT NULL;

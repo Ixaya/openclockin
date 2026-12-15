@@ -89,6 +89,18 @@ final class SessionTest extends LedgerTestCase
         self::assertNull($reopened->accountUid(), 'la cookie anterior ya no abre la sesión');
     }
 
+    public function testCreatingASessionPrunesTheExpiredOnes(): void
+    {
+        $pdo = $this->database->pdo();
+        $old = Session::open($pdo, null);
+        self::assertNotSame('', $old->cookieValue());
+
+        $pdo->exec("UPDATE session SET expires_at = now() - interval '1 hour'");
+        Session::open($pdo, null);
+
+        self::assertSame(1, (int) $pdo->query('SELECT count(*) FROM session')->fetchColumn(), 'la caducada se tira al abrir otra');
+    }
+
     public function testLoggingOutDeletesTheRow(): void
     {
         $pdo = $this->database->pdo();
