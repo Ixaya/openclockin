@@ -50,7 +50,9 @@ empieza vacío para que el recorrido de dos minutos se vea entero.
 - **Idempotente.** El centro, las personas y las cuentas chocan contra su código y no hacen
   nada; las marcas se buscan por su clave natural (trabajador + día + tipo) antes de
   escribirlas. Dos ejecuciones seguidas dejan el mismo número de filas.
-- Volumen medido con `--workers=20`: 2.400 marcas ⇒ 9,47 MB, 563 B por marca.
+- Volumen medido con `--workers=20` en el contenedor del demo: 2.400 marcas ⇒ tabla `punch`
+  con sus índices 1.272 kB (**542,7 B por marca**) y base completa 9,77 MB. Mismo orden que la
+  ficha de recursos (9,47 MB y 563 B por marca, medidos antes de la migración `0004`).
 
 ## `bin/demo-reset`
 
