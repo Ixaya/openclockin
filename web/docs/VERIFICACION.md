@@ -11,13 +11,13 @@ Cómo reproducirlo (PHP y `psql` en el `PATH`, PostgreSQL escuchando):
 cd web
 npm install && npm run build
 PGHOST=127.0.0.1 PGPORT=5432 PGUSER=tu_usuario \
-OPENCLOCKIN_PHP=$(command -v php) npm test      # 35 pruebas, 0 fallos
+OPENCLOCKIN_PHP=$(command -v php) npm test      # 41 pruebas, 0 fallos
 ```
 
 Cada ejecución de la suite crea una base desechable, la migra con `bin/migrate up`, siembra
 el primer administrador con `bin/seed-admin`, da de alta el centro y las personas **por las
 rutas `/admin/*` del propio API**, y sólo entonces arranca la interfaz contra ese API. Al
-terminar, borra la base. No hay dobles: las 35 pruebas hablan HTTP con lo mismo que se
+terminar, borra la base. No hay dobles: las 41 pruebas hablan HTTP con lo mismo que se
 instala.
 
 ## Criterio 0 · La interfaz ya no tiene estado propio
@@ -250,6 +250,138 @@ Variables del despliegue:
 
 Cuando el API sirva `POST /t/<centro>/identificar` y `/fichar` de verdad (`t_b73fab0d`), las
 tres rutas `demo/*` se borran y el terminal vuelve a ser sólo PIN o tarjeta.
+
+## Criterio 9 · Portal administrativo (`/admin`, `/admin/turnos`, `/admin/informe`)
+
+Las tres pantallas de `DEMO-EN-LINEA-V1.md` §1. Todo lo que se cuenta aquí está medido sobre
+la compilación de esta rama servida con `node .output/server/index.mjs` **delante del API PHP
+real y su PostgreSQL**, con la semilla del demo (`bin/seed-demo`: centro `DEMO-01`, seis
+personas `EMP-001…EMP-006`, 30 días de marcas) y un fichaje real de hoy.
+
+El dato no lo pone la interfaz: las pantallas piden `/api/admin/portal` y `/api/admin/informe`,
+que reenvían al API con la sesión de la cuenta de demostración (`admin-demo`) y devuelven lo
+que él contesta. `docs/HTTP-API.md` («Portal administrativo») declara esa forma.
+
+### Capturas
+
+| Pantalla | 375×667 | 1440×900 |
+|---|---|---|
+| `/admin` | `docs/capturas/admin-375.png` | `docs/capturas/admin-1440.png` |
+| `/admin/turnos` | `docs/capturas/turnos-375.png` | `docs/capturas/turnos-1440.png` |
+| `/admin/informe` (quincena en curso) | `docs/capturas/informe-375.png` | `docs/capturas/informe-1440.png` |
+| `/admin/informe?desde=2026-12-14&hasta=2026-12-14` | `docs/capturas/informe-dia-375.png` | `docs/capturas/informe-dia-1440.png` |
+
+Chrome headless por CDP, `Emulation.setDeviceMetricsOverride` a 375×667 y 1440×900 con
+densidad 1×; los PNG miden exactamente eso (`375×667` y `1440×900`, comprobado leyendo la
+cabecera IHDR).
+
+### 375 px sin desbordamiento horizontal
+
+`document.documentElement.scrollWidth` contra `window.innerWidth`, en la misma sesión de
+navegador que produjo las capturas:
+
+```
+/admin                      scrollWidth 375  = innerWidth 375   ·  1440: 1425 <= 1440
+/admin/turnos               scrollWidth 375  = innerWidth 375   ·  1440: 1425 <= 1440
+/admin/informe              scrollWidth 375  = innerWidth 375   ·  1440: 1425 <= 1440
+/admin/informe?desde&hasta  scrollWidth 375  = innerWidth 375   ·  1440: 1425 <= 1440
+```
+
+No hay tabla que empujar de lado: cada renglón es una rejilla de una columna a 375 px y de
+tres a partir de 48rem.
+
+### Contraste ≥ 4,5:1 medido sobre el DOM servido
+
+Se recorre cada elemento con texto propio visible, se toma su `color` calculado y el fondo
+efectivo (subiendo por los ancestros hasta uno opaco) y se calcula el cociente WCAG. Umbral
+3:1 sólo para texto grande (≥24 px, o ≥18,66 px en negrita), 4,5:1 para el resto.
+
+| Pantalla | 375 px | 1440 px | Peor cociente | Por debajo del umbral |
+|---|---|---|---|---|
+| `/admin` | 58 muestras | 58 | **5,80:1** | 0 |
+| `/admin/turnos` | 73 muestras | 73 | **5,80:1** | 0 |
+| `/admin/informe` | 433 muestras | 433 | **5,80:1** | 0 |
+| `/admin/informe?desde&hasta` | 59 muestras | 59 | **5,80:1** | 0 |
+
+5,80:1 es `--ix-color-text-muted` (#556069) sobre la tarjeta hundida (#f5f3ee): el par más
+justo de la pantalla. Todos los tokens son los de `app/assets/css/tokens.css`; no se añadió ni
+un color nuevo.
+
+### El aviso de demo se ve sin desplazar
+
+`getBoundingClientRect().bottom` de `.banda-demo` con la página arriba del todo: **90 px** a
+375×667 y **47 px** a 1440×900, las dos veces dentro de la ventana. La banda la pinta el
+layout (`app/app.vue`) y viaja en el HTML que sirve el servidor, no en JavaScript.
+
+### El recorrido, cronometrado (6,29 s de los 120 s permitidos)
+
+Medido en el navegador sobre esta misma pila, con la lista del demo:
+
+| t (s) | Paso | Lo que se vio |
+|---|---|---|
+| 0,34 | abre `/t/DEMO-01` | la lista `EMP-001…EMP-006` |
+| 1,54 | toca `EMP-002` | pantalla identificada, botón principal «Fichar entrada» |
+| 3,05 | pulsa el botón | confirmación con **hora del servidor 19:50:33**, «Entrada registrada» y la huella `dd301a4911b1…a7403dc4` |
+| 3,40 | abre `/admin/turnos` | `EMP-002 · En curso · Entrada 19:50 · Salida sin salida · En cola de sellado` |
+| 3,75 | abre `/admin/informe` | el día del 14: `19:50 → sin salida · 0:00 · jornada incompleta` |
+| 5,59 | vuelve y ficha la salida | `Salida registrada` a las 19:50:36 |
+| 5,95 | `/admin/informe` | el día pasa a `19:50 → 19:50 · 0:00`, sin incidencia |
+| 6,29 | `/admin/turnos` | `Turno cerrado · Entrada 19:50 · Salida 19:50`, las dos marcas en cola de sellado |
+
+Total **6,29 s**, contando las cargas de página y los dos toques. Lo que sí depende del tiempo
+real es la cifra de horas: un turno de tres segundos suma `0:00`, y el informe no la redondea
+hacia arriba.
+
+### Las horas suben cuando hay tiempo trabajado (turno de un minuto)
+
+Mismo día, con `EMP-004` y esperando de verdad:
+
+```
+antes    el periodo (2026-12-14) no tenía fila de EMP-004 · total 0 min 02 s
+entrada  19:52:30
+salida   19:53:57
+después  EMP-004 · 0:01 (0,02 h) · día 2026-12-14: 19:52 → 19:53 · 0:01 · total del periodo 1 min 28 s
+```
+
+El total del periodo sube de `0 min 02 s` a `1 min 28 s` porque hay 87 s trabajados, no porque
+la pantalla los sume: los suma `Informe` en el API.
+
+### Sin JavaScript las tres pantallas se leen
+
+`Emulation.setScriptExecutionDisabled(true)` y recarga: `window.__NUXT__` no existe (nada
+hidrató) y el texto del documento servido sigue estando entero — 1 453 caracteres en `/admin`,
+1 381 en `/admin/turnos` y 5 334 en `/admin/informe`, con nombres, horas, estados de sello y la
+navegación entre las tres secciones. El formulario del periodo es un `GET` normal y los enlaces
+`NuxtLink` son `<a href>`: se puede pedir otro rango sin JavaScript.
+
+### Frases prohibidas y datos personales
+
+`grep -Ei 'cumple NOM-151|certificado NOM-151|valor legal|prueba plena|firma electrónica
+avanzada'` sobre el HTML servido de las tres pantallas → **0 coincidencias**; lo comprueba
+también `tests/admin.test.mjs` en cada pasada. Cero correos y cero teléfonos: la lista sale de
+la semilla (`EMP-00N · Trabajadora de Prueba 0N`).
+
+### Lo que la suite cubre de estas pantallas
+
+`tests/admin.test.mjs`, siete pruebas contra la instalación real (PostgreSQL + API PHP + esta
+interfaz compilada):
+
+1. `/admin` enseña a los trabajadores de la base, con su estado, sin correos, `noindex` y sin
+   frases prohibidas.
+2. Tras fichar de verdad, la marca aparece en `/admin/turnos` con su etiqueta y su estado de
+   sello, y el panel dice «En turno».
+3. El informe del día cuenta la entrada de hoy y declara la incidencia en vez de inventarse la
+   jornada.
+4. Un día con marcas conocidas (09:00→18:00) se lee como **9:00**, con entrada `09:00`, salida
+   `18:00` y `9,00` horas. Las marcas de ese día entran por `Ledger::appendPunch`, no por un
+   `INSERT` a mano.
+5. El CSV del periodo se descarga con BOM, `;` y coma decimal.
+6. Las tres pantallas traen los datos en el HTML servido (lo que las hace legibles sin JS).
+7. Las frases prohibidas no aparecen en ninguna de las tres.
+
+`npm test` en `web/`: **41 pruebas, 0 fallos**. La suite de PHP (`vendor/bin/phpunit`, con
+`tests/PortalTest.php` y `tests/PortalHttpTest.php` añadidas): **276 pruebas, 1 426
+aserciones, verde**.
 
 ## Accesibilidad, además (medido)
 
