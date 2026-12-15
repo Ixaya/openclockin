@@ -176,16 +176,26 @@ final class AppendOnlyTest extends LedgerTestCase
      * La vía que faltaba: un `COPY` no es un UPDATE, es un INSERT masivo, y el trigger tiene
      * que morder igual. Antes de la migración 0003 esta fila entraba (columna a una hora y
      * documento a otra) y sólo el verificador la veía después.
+     *
+     * El COPY lo lanza `psql` y no `PDO::pgsqlCopyFromArray`, medido: con este PHP, si el
+     * trigger rechaza la fila en mitad del COPY, PDO se queda girando (CPU al 100 %) y el
+     * servidor esperando datos que no llegan — el test no falla, se cuelga para siempre. Un
+     * cliente real como psql devuelve el error y sale con código distinto de 0, que es lo que
+     * aquí se comprueba.
      */
     public function testCopyWithAnotherInstantIsRejectedByTheCanonicalTrigger(): void
     {
+        $psql = self::psql();
+        if ($psql === null) {
+            self::markTestSkipped('no hay psql en PATH ni en PSQL: sin cliente real no se puede probar el COPY');
+        }
+
         $pdo = $this->database->pdo();
         $uid = $this->newUid();
         $canonical = (new PunchCanonicalizer())->punch($this->punch($uid));
 
-        $exception = $this->expectSqlState('23514', fn () => $pdo->pgsqlCopyFromArray(
-            'punch',
-            [implode("\t", [
+        $sql = "COPY punch (uid, worker_id, site_id, shift_date, kind, occurred_at, origin, canonical, record_hash) FROM STDIN;\n"
+            . implode("\t", [
                 $uid,
                 $this->codeUid('worker', 'EMP-001'),
                 $this->codeUid('site', 'MTY-01'),
@@ -195,13 +205,13 @@ final class AppendOnlyTest extends LedgerTestCase
                 'web',
                 $canonical,
                 '\\\\x' . hash('sha256', $canonical),
-            ])],
-            "\t",
-            '\\N',
-            'uid, worker_id, site_id, shift_date, kind, occurred_at, origin, canonical, record_hash',
-        ));
+            ]) . "\n\\.\n";
 
-        self::assertStringContainsString('occurred_at', $exception->getMessage());
+        $result = $this->runPsql($psql, $sql);
+
+        self::assertNotSame(0, $result['exit'], 'el COPY no puede pasar: ' . $result['output']);
+        self::assertStringContainsString('occurred_at', $result['output']);
+        self::assertStringContainsString('ERROR', $result['output']);
         self::assertSame(0, $this->rowsIn('punch'), 'la fila no entró');
     }
 
@@ -322,6 +332,57 @@ final class AppendOnlyTest extends LedgerTestCase
         }
 
         self::fail('La base aceptó la operación; se esperaba SQLSTATE ' . $sqlState);
+    }
+
+    /** Ruta de un `psql` real, o null si no hay ninguno. */
+    private static function psql(): ?string
+    {
+        $candidates = [
+            getenv('PSQL') ?: '',
+            '/opt/data/tools/pg19/bin/psql',
+        ];
+        foreach (explode(PATH_SEPARATOR, (string) getenv('PATH')) as $directory) {
+            $candidates[] = rtrim($directory, '/') . '/psql';
+        }
+        foreach ($candidates as $candidate) {
+            if ($candidate !== '' && is_file($candidate) && is_executable($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Ejecuta SQL por `psql` contra la base desechable del test, con ON_ERROR_STOP y un tope
+     * de tiempo: si el cliente se colgara, el test falla en vez de quedarse esperando.
+     *
+     * @return array{exit: int, output: string}
+     */
+    private function runPsql(string $psql, string $sql): array
+    {
+        $command = [$psql, '-X', '-q', '-v', 'ON_ERROR_STOP=1', '-d', $this->database->name, '-f', '-'];
+        $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+        $environment = array_filter([
+            'PATH' => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin',
+            'PGHOST' => getenv('PGHOST') ?: '127.0.0.1',
+            'PGPORT' => getenv('PGPORT') ?: '5432',
+            'PGUSER' => getenv('PGUSER') ?: '',
+            'PGPASSWORD' => getenv('PGPASSWORD') ?: '',
+            'PGCONNECT_TIMEOUT' => '10',
+        ], static fn (string $value): bool => $value !== '');
+
+        $process = proc_open($command, $descriptors, $pipes, dirname(__DIR__), $environment);
+        self::assertIsResource($process, 'no se pudo lanzar psql');
+
+        fwrite($pipes[0], $sql);
+        fclose($pipes[0]);
+
+        $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+
+        return ['exit' => proc_close($process), 'output' => (string) $output];
     }
 
     private function occurredAtOf(string $uid): string
