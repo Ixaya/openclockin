@@ -133,6 +133,50 @@ funciona en un servidor y falla en otro.
 
 Sale con código 1 si algo no cuadra, y `--json` para automatizarlo.
 
+### 5.1 · El recibo, verificado fuera de la base (`bin/verify-receipt`)
+
+`bin/verify-chain` necesita la base: sirve para auditar el libro desde dentro, no para que un
+tercero compruebe el papel que tiene en la mano. Para eso está el **recibo**: el paquete que
+emite `Ledger::issueEvidenceBundle()` y que sirve `GET /recibos/<punch_uid>`
+(`docs/HTTP-API.md`), verificado en otra máquina **sin PostgreSQL y sin red**.
+
+```sh
+php bin/verify-receipt recibo-<punch_uid>.json --cafile psc-ca.pem
+php bin/verify-receipt recibo-<punch_uid>.json --cafile psc-ca.pem --json   # para automatizar
+```
+
+Comprueba, sobre el fichero y con las mismas funciones que la cadena
+(`ChainVerifier::verifyDocument()`, `OpensslTimestamp`):
+
+1. el documento canónico del paquete es canónico y su SHA-256 es el `sha256` del recibo;
+2. lo que el recibo **muestra** en claro (uid, tipo, origen, instante, día de trabajo, persona
+   y centro) es lo que dice ese documento hasheado: sin esto, un paquete podría enseñar las
+   09:00 y comprometer un documento de las 12:00;
+3. el `message_imprint` del sello es ese hash y el token está íntegro (`sha256`);
+4. `openssl ts -verify -token_in -digest <hash>` acepta el token con la CA del PSC;
+5. la política, el `serialNumber` y el `genTime` del paquete son los que dice el token;
+6. los refrendos sellan el token anterior (A.4.2.f);
+7. las correcciones apuntan al hash vigente de la marca y a esa marca.
+
+Veredictos, y ninguno es «bueno» por defecto:
+
+| Veredicto | Salida | Qué significa |
+|---|---|---|
+| `verificado` | 0 | todo cuadra y openssl acepta el token con la CA |
+| `marca sin constancia` | 0 | el paquete es coherente y no hay sello: la marca está registrada y nada la compromete ante un tercero |
+| `sin verificar` | 2 | falta `openssl` o la CA del PSC: **no se afirma nada** del token |
+| `falla` | 1 | un byte cambiado, un hash que no sale, un refrendo que sella otra cosa |
+| — | 3 | el paquete no se puede leer o el comando se usó mal |
+
+La CA se pasa con `--cafile` (o `OPENCLOCKIN_TSA_CAFILE`) y el binario con `--openssl` (o
+`OPENCLOCKIN_OPENSSL`). El comando **no importa `Db`**: no hay por dónde conectar, y por eso
+la promesa «sin base de datos» se puede comprobar leyendo el fichero. Hay una prueba que lo
+fija (`VerifyReceiptCommandTest`, que además lo ejecuta con `PGPORT=1` y sin `DATABASE_URL`).
+
+El recibo lleva los dos instantes con lo que acredita cada uno (`attests`), porque el sello
+prueba existencia **desde `gen_time`** y no que la persona estuviera ahí a la hora marcada
+(`V1-INSTALABLE.md` §6.1): `occurred_at` lo protege el libro append-only, no el token.
+
 Hay cuatro cosas que la base **no** puede comprobar sola y se dicen en voz alta:
 - que el documento canónico sea, byte a byte, la canonicalización completa de la fila: el
   trigger compara los campos que sabe reproducir en SQL (identidad, tipo, origen, día,

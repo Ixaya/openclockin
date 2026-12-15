@@ -1,9 +1,10 @@
-# Capa HTTP de la v1 (piezas 1, 2, 3, 7 y 8)
+# Capa HTTP de la v1 (piezas 1, 2, 3, 6, 7 y 8)
 
 Lo que hoy sirve PHP: sesión, entrada y salida, alta de personas y centros, el fichaje
 (`POST /fichar`, que escribe en el libro por `Ledger::appendPunch()`), el estado que pinta
 la pantalla (`GET /api/estado`), el informe de horas del periodo con su CSV
-(`GET /informe`, `GET /informe.csv`) y la corrección de marcas con autor y motivo
+(`GET /informe`, `GET /informe.csv`), el recibo descargable de una marca
+(`GET /recibos/<punch_uid>`) y la corrección de marcas con autor y motivo
 (`GET`/`POST /corregir-marca`). El terminal por PIN y el sellado son de otras piezas; esta
 capa deja el sitio donde encajan.
 
@@ -43,6 +44,7 @@ así que `composer install` puede exigir `--ignore-platform-req=ext-pdo_pgsql`.
 | `GET` | `/marcas` | sesión | Marcas. `?worker_code=` sólo para supervisor y administrador. |
 | `GET` | `/informe` | sesión | Informe de horas e incidencias del periodo. `?desde=&hasta=` o `?periodo=semana\|quincena\|mes`; `?centro=` y `?trabajador=` acotan. |
 | `GET` | `/informe.csv` | sesión | El mismo informe en CSV. Mismos parámetros; la fila de totales va después de cada trabajador. |
+| `GET` | `/recibos/<punch_uid>` | sesión (alcance por rol) | Descarga el paquete de evidencia de una marca (`openclockin/evidence/v1`) para verificarlo **fuera** de aquí con `bin/verify-receipt`. Un trabajador sólo descarga los suyos (403 en los de otra persona). |
 | `GET` | `/corregir-marca` | supervisor · admin | Pantalla de corrección: `?worker_code=` y `?dia=` (AAAA-MM-DD; vacío = el último día con marcas). Muestra las marcas del día y, por cada una, quién la corrigió y por qué. |
 | `POST` | `/corregir-marca` | supervisor · admin | Corrige una marca: `_csrf`, `marca` (uid), `tipo`, `hora` (HH:MM) y `motivo`. `303` → `/corregir-marca?error=<motivo>&worker_code=…&dia=…`. |
 | `GET` | `/admin/trabajadores` | admin | Lista y formulario de alta. |
@@ -276,6 +278,55 @@ aritmética es UTC.
   (`jornada incompleta`, `marca faltante`, `día sin marca`) y el detalle.
 - Cabeceras HTTP: `Content-Type: text/csv; charset=UTF-8; header=present` y
   `Content-Disposition: attachment; filename="informe-<desde>_<hasta>.csv"`.
+
+## Recibo descargable (`GET /recibos/<punch_uid>`)
+
+El paquete de evidencia de una marca, para que la persona (o quien la inspeccione) lo tenga
+en papel y lo pueda comprobar **sin nuestra base y sin nuestra red**.
+
+- **Quién**: sesión obligatoria y el mismo alcance que `/marcas`. Un `worker` sólo descarga
+  sus recibos; el de otra persona es `403` (`supervisor` y `admin` pueden cualquiera).
+  Identificador que no es un uuid, o marca que no existe: `404`. `POST`: `405`.
+- **Qué se sirve**: el texto exacto que se registró en `evidence_bundle`, sin reserializar.
+  Cabeceras: `application/json; charset=UTF-8` y
+  `Content-Disposition: attachment; filename="recibo-<punch_uid>.json"`.
+- **Cada descarga se registra**: el paquete se emite por `Ledger::issueEvidenceBundle()` y
+  queda inmutable en `evidence_bundle` con su SHA-256. Bajar el mismo recibo dos veces
+  registra dos emisiones del mismo paquete (mismo hash: el paquete no depende del momento).
+- **Formato** (`openclockin/evidence/v1`, claves ordenadas por `CanonicalJson`):
+
+```json
+{
+  "attests": {"gen_time": "…", "occurred_at": "…"},
+  "canon": "openclockin/evidence/v1",
+  "record": {
+    "canonical": "{\"canon\":\"openclockin/punch/v1\",…}",
+    "kind": "in", "origin": "web", "occurred_at": "2026-12-13T14:03:07.123456Z",
+    "punch_uid": "3f1c9f3a-…", "sha256": "<sha256 del documento canónico>",
+    "shift_date": "2026-12-13", "site_code": "MTY-01", "worker_code": "EMP-001"
+  },
+  "seal": {
+    "gen_time": "2026-12-13T07:47:09.000000Z", "message_imprint": "<el mismo sha256>",
+    "policy_oid": "…", "serial_number": "…", "token": "<base64 del token, tal cual llegó del PSC>",
+    "token_sha256": "…", "tsa_subject": "…"
+  },
+  "seal_refreshes": [],
+  "corrections": []
+}
+```
+
+  `seal` es `null` mientras la marca no tenga constancia: el recibo se sirve igual y se
+  verifica como «marca sin constancia», no como error.
+
+- **Las dos horas, y qué acredita cada una.** El bloque `record.occurred_at` es el instante
+  que el servidor asignó a la marca: lo que lo protege es el registro del libro append-only,
+  no el sello. `seal.gen_time` es cuándo el PSC emitió la constancia: el sello prueba que el
+  documento existía **con ese contenido desde entonces**, no que la persona estuviera ahí a
+  la hora marcada. Las dos frases viajan en `attests` y se imprimen al verificar; sin esa
+  distinción el recibo miente por omisión.
+- **El token se entrega tal cual llegó** del PSC (A.4.1): no se reescribe ni se reserializa.
+- **Verificación**: `bin/verify-receipt <recibo.json> --cafile <psc-ca.pem>`, en cualquier
+  máquina, sin PostgreSQL. Detalle en `docs/EVIDENCE.md` §5.1.
 
 ## Lo que esta pieza **no** decide
 
