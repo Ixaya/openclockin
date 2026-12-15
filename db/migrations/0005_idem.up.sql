@@ -1,4 +1,4 @@
--- 0004_idem — memoria del `_idem` del formulario de fichaje.
+-- 0005_idem — memoria del `_idem` del formulario de fichaje.
 --
 -- Por qué esta tabla y no una columna en `punch`: el documento canónico v1 está cerrado
 -- en nueve campos (docs/EVIDENCE.md §3) y su hash es lo que da valor a la evidencia.

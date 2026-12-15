@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenClockIn\Http;
 
 use OpenClockIn\Actor;
+use OpenClockIn\Informe;
 use OpenClockIn\Uuid;
 
 /**
@@ -278,6 +279,158 @@ final class Views
         return self::layout('Centros', $content, $actor, $csrf);
     }
 
+    /**
+     * El informe de horas del periodo, con sus incidencias.
+     *
+     * Los números vienen ya calculados del dominio (`Informe`): la plantilla no suma nada y
+     * no redondea nada. Y no se inventan textos: dice tiempo trabajado e incidencias, nunca
+     * clasifica horas extra (eso es una afirmación jurídica y no es de esta pieza).
+     *
+     * @param array<string, mixed> $informe
+     * @param list<array{code: string, name: string, timezone: string, active: bool}> $centros
+     */
+    public static function informe(
+        Actor $actor,
+        array $informe,
+        array $centros,
+        string $csrf,
+        string $centro = '',
+        string $trabajador = '',
+    ): string {
+        $periodo = is_array($informe['periodo'] ?? null) ? $informe['periodo'] : [];
+        $desde = (string) ($periodo['desde'] ?? '');
+        $hasta = (string) ($periodo['hasta'] ?? '');
+        $zona = (string) ($periodo['zona'] ?? '');
+        $elegido = (string) ($periodo['preset'] ?? '');
+        $totales = is_array($informe['totales'] ?? null) ? $informe['totales'] : [];
+
+        $filtros = ['desde' => $desde, 'hasta' => $hasta, 'centro' => $centro];
+        if ($trabajador !== '') {
+            $filtros['trabajador'] = $trabajador;
+        }
+
+        $presets = '';
+        foreach (['semana' => 'Semana', 'quincena' => 'Quincena', 'mes' => 'Mes'] as $clave => $etiqueta) {
+            $presets .= ($elegido === $clave ? '<strong>' . self::e($etiqueta) . '</strong>' : '<a href="'
+                . self::e(self::urlInforme('/informe', ['periodo' => $clave] + $filtros)) . '">'
+                . self::e($etiqueta) . '</a>') . ' · ';
+        }
+
+        $opcionesCentro = '<option value="">Todos los centros</option>';
+        foreach ($centros as $sitio) {
+            $opcionesCentro .= '<option value="' . self::e($sitio['code']) . '"'
+                . ($sitio['code'] === $centro ? ' selected' : '') . '>'
+                . self::e($sitio['code'] . ' · ' . $sitio['name']) . '</option>';
+        }
+
+        $campoTrabajador = '';
+        if ($actor->role->mayReadOthersPunches()) {
+            $campoTrabajador = '<p><label for="informe-trabajador">Código del trabajador (vacío = todos)</label>'
+                . '<input id="informe-trabajador" name="trabajador" value="' . self::e($trabajador)
+                . '" placeholder="EMP-001"></p>';
+        }
+
+        $content = '<section><h1>Informe de horas</h1>'
+            . '<p class="nota">Del <strong>' . self::e($desde) . '</strong> al <strong>' . self::e($hasta)
+            . '</strong> · las horas se leen en la zona del centro (' . self::e($zona)
+            . ') y se calculan sobre los instantes UTC que guarda el libro.</p>'
+            . '<p class="nota">Periodo: ' . rtrim($presets, ' ·') . '</p>'
+            . '<form method="get" action="/informe">'
+            . '<p><label for="informe-desde">Desde</label>'
+            . '<input id="informe-desde" name="desde" type="date" value="' . self::e($desde) . '" required> '
+            . '<label for="informe-hasta">Hasta</label>'
+            . '<input id="informe-hasta" name="hasta" type="date" value="' . self::e($hasta) . '" required></p>'
+            . '<p><label for="informe-centro">Centro de trabajo</label>'
+            . '<select id="informe-centro" name="centro">' . $opcionesCentro . '</select></p>'
+            . $campoTrabajador
+            . '<button type="submit">Ver el periodo</button></form>';
+
+        $trabajadores = is_array($informe['trabajadores'] ?? null) ? $informe['trabajadores'] : [];
+        if ($trabajadores === []) {
+            $content .= '<p class="nota">No hay marcas que informar en ese periodo con esos filtros.</p>';
+        } else {
+            $filas = '';
+            foreach ($trabajadores as $persona) {
+                $filas .= '<tr>'
+                    . '<td>' . self::e((string) $persona['codigo']) . '</td>'
+                    . '<td>' . self::e((string) $persona['nombre']) . '</td>'
+                    . '<td>' . self::e((string) $persona['centros']) . '</td>'
+                    . '<td>' . self::e((string) $persona['dias_con_marca']) . '</td>'
+                    . '<td>' . self::e((string) $persona['dias_sin_marca']) . '</td>'
+                    . '<td>' . self::e((string) $persona['incidencias']) . '</td>'
+                    . '<td>' . self::e((string) $persona['hhmm']) . '</td>'
+                    . '<td>' . self::e((string) $persona['horas']) . '</td>'
+                    . '</tr>';
+            }
+
+            $content .= '<h2>Resumen del periodo</h2>'
+                . '<table><thead><tr><th>Trabajador</th><th>Nombre</th><th>Centro</th>'
+                . '<th>Días con marca</th><th>Días sin marca</th><th>Incidencias</th>'
+                . '<th>Tiempo trabajado</th><th>Horas</th></tr></thead><tbody>' . $filas . '</tbody></table>'
+                . '<p class="nota">' . self::e((string) ($totales['trabajadores'] ?? 0)) . ' trabajadores · '
+                . self::e((string) ($totales['dias'] ?? 0)) . ' días de calendario · '
+                . self::e(Informe::hhmm((int) ($totales['segundos'] ?? 0))) . ' de tiempo trabajado en total.</p>';
+
+            $content .= '<h2>Día a día</h2>';
+            foreach ($trabajadores as $persona) {
+                $content .= '<h3>' . self::e((string) $persona['codigo']) . ' · '
+                    . self::e((string) $persona['nombre']) . '</h3>'
+                    . self::tablaDias($persona['dias']);
+            }
+        }
+
+        $content .= '<p><a href="' . self::e(self::urlInforme('/informe.csv', $filtros))
+            . '">Descargar el CSV del periodo</a> · separador «;», decimales con coma, UTF-8.</p>'
+            . '<p class="nota">El informe muestra tiempo trabajado e incidencias. No clasifica horas extra. '
+            . 'Un día sin marca es un día del calendario sin ninguna marca vigente: la v1 no conoce el '
+            . 'calendario laboral de la empresa, así que los descansos también aparecen.</p>'
+            . '</section>';
+
+        return self::layout('Informe', $content, $actor, $csrf);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $dias
+     */
+    private static function tablaDias(array $dias): string
+    {
+        $filas = '';
+        foreach ($dias as $dia) {
+            $incidencias = [];
+            foreach (is_array($dia['incidencias'] ?? null) ? $dia['incidencias'] : [] as $incidencia) {
+                $etiqueta = Informe::INCIDENCIA_ETIQUETA[$incidencia['tipo']] ?? (string) $incidencia['tipo'];
+                $incidencias[] = $etiqueta . ': ' . (string) $incidencia['detalle'];
+            }
+
+            $filas .= '<tr>'
+                . '<td>' . self::e((string) $dia['dia']) . '</td>'
+                . '<td>' . self::e((string) $dia['centros']) . '</td>'
+                . '<td>' . self::e((string) ($dia['entrada'] ?? '—')) . '</td>'
+                . '<td>' . self::e((string) ($dia['salida'] ?? '—')) . '</td>'
+                . '<td>' . self::e((string) $dia['comida_minutos']) . '</td>'
+                . '<td>' . self::e((string) $dia['pausa_minutos']) . '</td>'
+                . '<td>' . self::e((string) $dia['hhmm']) . '</td>'
+                . '<td>' . self::e(implode(' · ', $incidencias)) . '</td>'
+                . '</tr>';
+        }
+
+        return '<table><thead><tr><th>Día</th><th>Centro</th><th>Entrada</th><th>Salida</th>'
+            . '<th>Comida (min)</th><th>Pausa (min)</th><th>Trabajado</th><th>Incidencias</th></tr></thead>'
+            . '<tbody>' . $filas . '</tbody></table>';
+    }
+
+    /**
+     * Une los filtros en una URL, dejando fuera los que van vacíos.
+     *
+     * @param array<string, string> $filtros
+     */
+    private static function urlInforme(string $base, array $filtros): string
+    {
+        $limpios = array_filter($filtros, static fn (string $valor): bool => $valor !== '');
+
+        return $limpios === [] ? $base : $base . '?' . http_build_query($limpios, '', '&', PHP_QUERY_RFC3986);
+    }
+
     public static function message(string $title, string $text): string
     {
         return self::layout($title, '<section class="corta"><h1>' . self::e($title) . '</h1>'
@@ -334,6 +487,7 @@ final class Views
                 . ' <a href="/panel">Panel</a>'
                 . ($actor->workerCode === null ? '' : ' <a href="/fichar">Fichar</a>')
                 . ' <a href="/marcas">Marcas</a>'
+                . ' <a href="/informe">Informe</a>'
                 . ($actor->canAdminister()
                     ? ' <a href="/admin/trabajadores">Personas</a> <a href="/admin/centros">Centros</a>'
                     : '')

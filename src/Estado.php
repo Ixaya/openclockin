@@ -19,10 +19,11 @@ use PDO;
  *    es el del calendario del centro de trabajo, que es el que entra en `shift_date`.
  *  · El turno abierto se deriva del libro: última entrada sin corregir y, desde ahí, el
  *    tiempo efectivamente trabajado sin contar comidas ni pausas.
- *  · `sellado.activo` es `false` mientras no haya transporte al PSC (otra pieza): la
- *    pantalla sólo dice «con constancia de tiempo» cuando existe el sello, y si no, «en
- *    cola de sellado». Aquí no se promete nada que no exista.
- *  · `sellado.enCola` cuenta las marcas mostradas que todavía no tienen sello.
+ *  · `sellado.activo` dice si hay un PSC configurado de verdad, no si hay cola: un
+ *    transporte de pruebas no cuenta como PSC. La pantalla sólo dice «con constancia de
+ *    tiempo» cuando existe el sello, y si no, «en cola de sellado».
+ *  · `sellado.enCola` cuenta las marcas mostradas que todavía no tienen sello, y cada marca
+ *    trae `sello.intentos`, que es lo que la cola lleva gastado en ella.
  *
  * Sólo lee. Un estado no puede cambiar el libro.
  */
@@ -49,11 +50,13 @@ final class Estado
                s.serial_number AS folio,
                s.policy_oid AS politica,
                to_char(s.gen_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS sello_utc,
+               coalesce(j.attempts, 0) AS intentos,
                pc.author AS autor,
                pc.reason AS motivo
           FROM punch p
           JOIN worker w ON w.uid = p.worker_id
           LEFT JOIN seal s ON s.punch_uid = p.uid
+          LEFT JOIN seal_job j ON j.punch_uid = p.uid
           LEFT JOIN punch_correction pc ON pc.replaces_uid = p.uid
         SQL;
 
@@ -110,7 +113,7 @@ final class Estado
                 'destino' => '/fichar',
             ],
             'confirmacion' => null,
-            'sellado' => ['activo' => false, 'enCola' => 0],
+            'sellado' => ['activo' => self::pscConfigured(), 'enCola' => 0],
             'periodo' => [],
         ];
 
@@ -198,7 +201,7 @@ final class Estado
      * sobra el turno abierto. El tope está para que una pantalla no arrastre el libro
      * entero, no para partir un turno.
      *
-     * @return list<array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, autor: string|null, motivo: string|null}>
+     * @return list<array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, intentos: int, autor: string|null, motivo: string|null}>
      */
     private function marks(string $workerCode, int $limit): array
     {
@@ -214,7 +217,7 @@ final class Estado
      * Una marca concreta, pero sólo si es de ese trabajador: es lo que hace que
      * `?marca=` de otra persona no devuelva nada.
      *
-     * @return array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, autor: string|null, motivo: string|null}|null
+     * @return array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, intentos: int, autor: string|null, motivo: string|null}|null
      */
     private function markOf(string $workerCode, string $uid): ?array
     {
@@ -227,7 +230,7 @@ final class Estado
 
     /**
      * @param array<string, mixed> $row
-     * @return array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, autor: string|null, motivo: string|null}
+     * @return array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, intentos: int, autor: string|null, motivo: string|null}
      */
     private static function row(array $row): array
     {
@@ -245,13 +248,14 @@ final class Estado
             'folio' => $nullable($row['folio']),
             'politica' => $nullable($row['politica']),
             'sello_utc' => $nullable($row['sello_utc']),
+            'intentos' => (int) $row['intentos'],
             'autor' => $nullable($row['autor']),
             'motivo' => $nullable($row['motivo']),
         ];
     }
 
     /**
-     * @param array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, autor: string|null, motivo: string|null} $mark
+     * @param array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, intentos: int, autor: string|null, motivo: string|null} $mark
      * @return array<string, mixed>
      */
     private static function mark(array $mark): array
@@ -270,15 +274,16 @@ final class Estado
                 'folio' => $mark['folio'],
                 'politica' => $mark['politica'],
                 'selloUtc' => $mark['sello_utc'],
-                // La cola de sellado con sus reintentos es de otra pieza; hoy no hay
-                // intentos que contar y no se inventan.
-                'intentos' => 0,
+                // Intentos que la cola lleva gastados en esta marca. Mientras no haya sello,
+                // es el número que explica «en cola»: 0 es recién fichada, 3 es que el PSC
+                // no está contestando.
+                'intentos' => (int) $mark['intentos'],
             ],
         ];
     }
 
     /**
-     * @param array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, autor: string|null, motivo: string|null} $mark
+     * @param array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, intentos: int, autor: string|null, motivo: string|null} $mark
      * @return array<string, mixed>
      */
     private static function correction(array $mark): array
@@ -307,7 +312,7 @@ final class Estado
      * trabajado hasta este instante. En comida o en pausa no se acumula, y si la última
      * marca cerró el turno no hay nada abierto.
      *
-     * @param list<array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, autor: string|null, motivo: string|null}> $marks la más reciente primero
+     * @param list<array{uid: string, kind: string, origin: string, supersedes: string|null, occurred_at: string, us: int, hash: string, sealed: bool, folio: string|null, politica: string|null, sello_utc: string|null, intentos: int, autor: string|null, motivo: string|null}> $marks la más reciente primero
      * @return array{inicioUtc: string, trabajadoSeg: int, enComida: bool, enPausa: bool}|null
      */
     private static function openStretch(array $marks, int $nowUs): ?array
@@ -414,6 +419,18 @@ final class Estado
     private static function microseconds(DateTimeImmutable $instant): int
     {
         return (int) $instant->format('U') * 1000000 + (int) $instant->format('u');
+    }
+
+    /**
+     * ¿Hay un PSC de verdad configurado? No basta con que la cola funcione: la TSA local de
+     * pruebas emite tokens que no acreditan nada ante nadie, así que para la pantalla no
+     * cuenta como PSC.
+     */
+    private static function pscConfigured(): bool
+    {
+        $url = getenv('OPENCLOCKIN_PSC_URL');
+
+        return $url !== false && trim($url) !== '';
     }
 
     private static function defaultTimezone(): string

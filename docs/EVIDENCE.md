@@ -3,10 +3,11 @@
 Documento de diseño del registro. Lo que aquí se escribe es lo que el código hace; si
 alguna vez difieren, manda este documento y el código está mal.
 
-> **Alcance.** Esta pieza deja el modelo de datos y la garantía de inmutabilidad. **No**
-> implementa el sellado ni la cola de sellado (otra pieza del producto), y **no** hay PSC
-> contratado: los tokens de `fixtures/local-tsa/` los genera una TSA local de pruebas y no
-> valen como constancia.
+> **Alcance.** Esta pieza deja el modelo de datos y la garantía de inmutabilidad. El sello lo
+> emite el PSC a través de `src/Seal/` y la cola `seal_job` (ver `docs/SEALING.md`); lo que
+> aquí se describe es qué se guarda y cómo se comprueba. Y **no** hay PSC contratado: los
+> tokens de `fixtures/local-tsa/` los genera una TSA local de pruebas y no valen como
+> constancia.
 
 ## 1 · La regla que manda
 
@@ -17,7 +18,14 @@ distinguir la marca que se hizo de la marca que alguien dejó escrita después. 
 
 - `punch` es *append-only*: la base rechaza `UPDATE`, `DELETE` y `TRUNCATE` con un error
   explícito (SQLSTATE `42501`, mensaje `append-only: …`), y lo rechaza también para el
-  dueño de la tabla y para el superusuario, porque es un trigger y no un permiso.
+  dueño de la tabla y para el superusuario, porque es un trigger y no un permiso. El
+  `TRUNCATE` tiene un matiz medido que conviene saber: en una tabla a la que apunta alguna
+  clave foránea, PostgreSQL resuelve la dependencia **antes** de llegar al trigger y
+  devuelve `0A000` (`cannot truncate a table referenced in a foreign key constraint`); con
+  `CASCADE` la dependencia queda resuelta, el trigger se dispara y el error es `42501`. Las
+  dos cosas impiden truncar —sólo cambia el código y el texto— y así queda fijado en los
+  tests: `punch` y `seal` dan `0A000` sin `CASCADE`, y `42501` con él; `punch_correction`,
+  `seal_refresh` y `evidence_bundle`, a las que no apunta nadie, dan `42501` directamente.
 - Corregir es un `INSERT` de una marca nueva con `supersedes_uid` apuntando a la anterior,
   más una fila en `punch_correction` con autor, motivo y el hash de lo corregido.
 - «Marca corregida» **no** es una columna que se actualiza: es estado derivado, y se lee en
@@ -33,7 +41,7 @@ misma marca se rechaza; se corrige el último eslabón.
 | Campo | Para qué |
 |---|---|
 | `uid` | Identificador de la marca, **generado por la aplicación** (uuid v4). No es una secuencia: entra en el hash, así que no puede depender de la base. |
-| `occurred_at` | Instante del servidor, en UTC, con microsegundos. La hora del dispositivo nunca decide. |
+| `occurred_at` | Instante del servidor, en UTC, con microsegundos. La hora del dispositivo nunca decide. Entra en el hash, y la base comprueba que la columna y el documento digan el mismo instante al sexto decimal (migración `0003`), venga el `INSERT` de donde venga. |
 | `origin` | `web`, `terminal` o `api`. |
 | `shift_date` | Día de trabajo; entra en el hash, por eso es columna propia y no se deduce del turno. |
 | `canonical` | El documento canónico **exacto** que se hasheó, en texto. |
@@ -88,13 +96,22 @@ funciona en un servidor y falla en otro.
 
 - `seal` guarda el `TimeStampToken` **tal cual llegó** (A.4.1: sin reescribirlo), con sus
   cinco campos de A.4.2 (versión, OID de política, huella, `serialNumber` y `genTime`) y el
-  SHA-256 del token para detectar que nadie lo cambió.
+  SHA-256 del token para detectar que nadie lo cambió. De esos campos, los tres que el token
+  vuelve a decir por sí mismo —OID de política, `serialNumber` y `genTime`— se **re-derivan
+  del token** al verificar y se comparan con las columnas, porque la firma cubre el token y
+  no las columnas: sin esa comparación, retocar una columna dejaría la fila mintiendo con
+  una firma perfectamente válida.
 - La base impone que `seal.message_imprint` **sea** el `punch.record_hash` (A.2.2: al PSC se
   le manda la huella de la marca, y tiene que ser esa).
 - `seal_refresh` refrenda (A.4.2.f) el token ya emitido: su `message_imprint` es el SHA-256
   de **ese token**, no el de la marca. Lo impone la base igual que en `seal`.
 - `evidence_bundle` registra cada paquete emitido (documento canónico + hash + sello +
   refrendos + correcciones) con su propio SHA-256. Cada descarga queda también inmutable.
+- `seal_job` es la **cola** de sellado: qué marca falta por sellar, cuántos intentos lleva y
+  cuándo toca el siguiente. Nace con la marca, en su misma transacción, y a diferencia de las
+  tablas de evidencia **sí se actualiza** (no lleva los triggers de la `0002`): su inmutable es
+  el `seal` que apunta a la marca, no la cola. Se puede vaciar de trabajos sellados sin tocar
+  una sola marca. Detalle en `docs/SEALING.md`.
 
 ## 5 · Cómo se comprueba
 
@@ -107,14 +124,23 @@ funciona en un servidor y falla en otro.
 5. que el token guardado sea íntegro (`sha256`) y que **openssl** lo valide con
    `openssl ts -verify -token_in -digest <hash>` — es decir, no nos creemos a nosotros
    mismos: la verificación externa la hace una implementación que no escribimos;
-6. que el refrendo selle el token anterior;
-7. que la corrección apunte al hash vigente de la marca que corrige.
+6. que la política, el `serialNumber` y el `genTime` de las columnas sean **los que dice el
+   token**: se releen del TSTInfo y se comparan uno a uno (`sello·política`, `sello·serial`,
+   `sello·genTime`, y lo mismo en cada refrendo). Un token que no se deje leer es también un
+   fallo, no un «no sé»;
+7. que el refrendo selle el token anterior;
+8. que la corrección apunte al hash vigente de la marca que corrige.
 
 Sale con código 1 si algo no cuadra, y `--json` para automatizarlo.
 
-Hay tres cosas que la base **no** puede comprobar sola y se dicen en voz alta:
-- que el documento canónico coincida con las columnas más allá de identidad, tipo, origen y
-  día (el trigger valida esos; el resto lo rehace `bin/verify-chain`);
+Hay cuatro cosas que la base **no** puede comprobar sola y se dicen en voz alta:
+- que el documento canónico sea, byte a byte, la canonicalización completa de la fila: el
+  trigger compara los campos que sabe reproducir en SQL (identidad, tipo, origen, día,
+  instante con seis decimales, `supersedes`, trabajador y centro) y el resto —orden de
+  claves, escapes y versión `canon`— lo rehace `bin/verify-chain`;
+- que los metadatos del sello sean los del token: la base ve bytes, no DER. Los re-deriva el
+  verificador (política, serial y `genTime`); `tsa_subject` queda fuera a propósito, porque es
+  una etiqueta del firmante y quien la acredita es el certificado que valida openssl;
 - que el token comprometa la huella (sólo quien sepa CMS, aquí openssl);
 - que el token venga de un PSC acreditado (eso lo da el certificado, y se pasa con
   `OPENCLOCKIN_TSA_CAFILE`).
@@ -125,3 +151,7 @@ Los triggers protegen también al dueño de la tabla, pero conviene que la aplic
 dueña de nada: el rol de la aplicación debería tener `INSERT`, `SELECT` y `REFERENCES` sobre
 `punch`, `punch_correction`, `seal`, `seal_refresh` y `evidence_bundle`, y nada más. Un
 `REVOKE` no protege al dueño; el trigger sí, y por eso están los dos.
+
+`seal_job` es la excepción, y no por descuido: es una cola de trabajo, no evidencia, así que
+el rol de la aplicación necesita también `UPDATE` sobre ella (el worker mueve estados e
+intentos). Lo que no puede tocar es la marca que la cola referencia.

@@ -1,4 +1,4 @@
--- 0003_auth — quién entra y qué puede hacer: credenciales, roles, sesión y bloqueo.
+-- 0004_auth — quién entra y qué puede hacer: credenciales, roles, sesión y bloqueo.
 --
 -- Tres decisiones de producto que se ven en este esquema:
 --   * Tres roles fijos: worker | supervisor | admin. El rol vive en la base porque el

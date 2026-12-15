@@ -48,6 +48,20 @@ final class Response
         ], '');
     }
 
+    /**
+     * Un fichero para descargar. `header=present` dice que la primera línea son cabeceras, y
+     * el nombre va acotado a caracteres seguros porque lo forma la aplicación, no el usuario.
+     */
+    public static function csv(string $body, string $filename): self
+    {
+        $safe = preg_replace('/[^A-Za-z0-9._-]/', '', $filename) ?? 'informe.csv';
+
+        return new self(200, [
+            'Content-Type' => 'text/csv; charset=UTF-8; header=present',
+            'Content-Disposition' => 'attachment; filename="' . $safe . '"',
+        ], $body);
+    }
+
     public function withHeader(string $name, string $value): self
     {
         $headers = $this->headers;

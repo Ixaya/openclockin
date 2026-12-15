@@ -59,9 +59,10 @@ final class VerifyChainCommandTest extends LedgerTestCase
         $ledger = new Ledger($pdo);
         $ledger->appendPunch($this->punch($this->newUid()));
 
-        // Fila insertada saltándose el registro: el documento canónico declara otro
-        // instante que la columna (el trigger comprueba identidad, tipo, origen y día,
-        // pero no puede rehacer la canonicalización), así que no se reconstruye.
+        // Fila insertada saltándose el registro y con el trigger del documento apagado: el
+        // documento canónico declara otro instante que la columna. Con los triggers en pie la
+        // base ya no deja entrar esa fila (migración 0003), así que aquí se apagan para
+        // ejercitar la segunda línea de defensa, que es este comando.
         $tamperedUid = $this->newUid();
         $canonical = (new \OpenClockIn\PunchCanonicalizer())->punch(new \OpenClockIn\PunchRecord(
             $tamperedUid,
@@ -72,27 +73,62 @@ final class VerifyChainCommandTest extends LedgerTestCase
             $this->instant('2026-12-13T14:00:00.000000Z'),
             'web',
         ));
-        $statement = $pdo->prepare(
-            'INSERT INTO punch (uid, worker_id, site_id, shift_date, kind, occurred_at, origin, canonical, record_hash)
-             SELECT :uid, w.uid, s.uid, :shift_date, :kind, :occurred_at, :origin, :canonical, decode(:record_hash, \'hex\')
-               FROM worker w, site s WHERE w.code = :worker_code AND s.code = :site_code'
-        );
-        $statement->execute([
-            ':uid' => $tamperedUid,
-            ':shift_date' => '2026-12-13',
-            ':kind' => 'in',
-            ':occurred_at' => '2026-12-13 14:10:00',
-            ':origin' => 'web',
-            ':canonical' => $canonical,
-            ':record_hash' => hash('sha256', $canonical),
-            ':worker_code' => 'EMP-001',
-            ':site_code' => 'MTY-01',
-        ]);
+
+        $this->withTriggersDisabled('punch', ['punch_verify_canonical'], function () use ($pdo, $tamperedUid, $canonical): void {
+            $statement = $pdo->prepare(
+                'INSERT INTO punch (uid, worker_id, site_id, shift_date, kind, occurred_at, origin, canonical, record_hash)
+                 SELECT :uid, w.uid, s.uid, :shift_date, :kind, :occurred_at, :origin, :canonical, decode(:record_hash, \'hex\')
+                   FROM worker w, site s WHERE w.code = :worker_code AND s.code = :site_code'
+            );
+            $statement->execute([
+                ':uid' => $tamperedUid,
+                ':shift_date' => '2026-12-13',
+                ':kind' => 'in',
+                ':occurred_at' => '2026-12-13 14:10:00',
+                ':origin' => 'web',
+                ':canonical' => $canonical,
+                ':record_hash' => hash('sha256', $canonical),
+                ':worker_code' => 'EMP-001',
+                ':site_code' => 'MTY-01',
+            ]);
+        });
 
         $result = $this->runCommand([]);
 
         self::assertSame(1, $result['exit']);
         self::assertStringContainsString('FALLOS', $result['output']);
+    }
+
+    /**
+     * Hallazgo 3 a nivel de comando: se retoca la política del sello en la columna, la firma
+     * del token sigue válida, y el comando sale con 1 nombrando el campo.
+     */
+    public function testTheCommandExitsOneAndNamesTheSealFieldThatLies(): void
+    {
+        $pdo = $this->database->pdo();
+        $expected = TimestampFixture::expected();
+        $ledger = new Ledger($pdo);
+        $ledger->appendPunch($this->fixturePunch());
+        $ledger->recordSeal(new SealRecord(
+            punchUid: (string) $expected['punch']['uid'],
+            tokenDer: TimestampFixture::punchToken(),
+            messageImprintHex: (string) $expected['seal']['message_imprint'],
+            policyOid: (string) $expected['seal']['policy_oid'],
+            serialNumber: (string) $expected['seal']['serial_number'],
+            genTime: $this->instant((string) $expected['seal']['gen_time']),
+        ));
+
+        $sealUid = (string) $pdo->query('SELECT uid FROM seal LIMIT 1')->fetchColumn();
+        $this->withTriggersDisabled('seal', ['seal_append_only'], function () use ($pdo, $sealUid): void {
+            $pdo->exec("UPDATE seal SET policy_oid = '1.2.3.4.99' WHERE uid = '{$sealUid}'");
+        });
+
+        $result = $this->runCommand(['--json']);
+
+        self::assertSame(1, $result['exit'], 'salida del comando: ' . $result['output']);
+        self::assertStringContainsString('sello·política', $result['output']);
+        self::assertStringContainsString('1.2.3.4.99', $result['output']);
+        self::assertStringContainsString('1.2.3.4.1', $result['output']);
     }
 
     /** @param list<string> $arguments @return array{exit: int, output: string} */

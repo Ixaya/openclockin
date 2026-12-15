@@ -1,0 +1,142 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * php bin/seal-worker [--once] [--status] [--limit=N]
+ *
+ * Mueve la cola de sellado: pide al PSC el sello de las marcas que ya tocan y anota lo que
+ * pasó. Pensado para un temporizador (`* * * * * php bin/seal-worker`), no para un bucle
+ * eterno: cada pasada termina sola.
+ *
+ *   (sin argumentos)  procesa lo que ya toca y sale
+ *   --limit=N         como mucho N intentos en esta pasada
+ *   --status          estado de la cola, sin hablar con el PSC (pendientes, edad del más
+ *                     viejo, últimos errores). Es lo que se mira cuando algo huele raro.
+ *   --help
+ *
+ * Códigos de salida: 0 bien (haya sellado o no: una marca en cola no es un error del
+ * proceso), 2 configuración inservible (por ejemplo, transporte de pruebas en producción),
+ * 1 error inesperado.
+ */
+
+use OpenClockIn\Db;
+use OpenClockIn\Seal\SealQueue;
+use OpenClockIn\Seal\SealWorker;
+use OpenClockIn\Seal\TransportRefused;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$status = false;
+$limit = 0;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if ($argument === '--status') {
+        $status = true;
+    } elseif ($argument === '--once') {
+        continue;
+    } elseif (str_starts_with($argument, '--limit=')) {
+        $limit = (int) substr($argument, 8);
+        if ($limit < 0) {
+            fwrite(STDERR, "--limit no puede ser negativo\n");
+            exit(2);
+        }
+    } elseif ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/seal-worker [--once] [--status] [--limit=N]\n");
+        exit(0);
+    } else {
+        fwrite(STDERR, "argumento desconocido: {$argument}\n");
+        exit(2);
+    }
+}
+
+try {
+    $pdo = Db::fromEnv();
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: no se pudo conectar a la base: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+
+if ($status) {
+    try {
+        $queue = SealQueue::fromEnvironment($pdo);
+        $report = $queue->status();
+    } catch (Throwable $e) {
+        fwrite(STDERR, 'error: ' . $e->getMessage() . "\n");
+        exit(1);
+    }
+
+    fwrite(STDOUT, "cola de sellado\n");
+    fwrite(STDOUT, sprintf("  por sellar        %d (en vuelo ahora: %d)\n", $report['waiting'], $report['in_flight']));
+    fwrite(STDOUT, sprintf("  fallidos          %d\n", $report['failed']));
+    fwrite(STDOUT, sprintf("  revisión humana   %d\n", $report['review']));
+    fwrite(STDOUT, sprintf("  selladas          %d\n", $report['sealed']));
+    fwrite(STDOUT, sprintf("  tope alcanzado    %d (de %d intentos)\n", $report['over_cap'], $queue->maxAttempts()));
+    fwrite(STDOUT, sprintf("  sin trabajo       %d marcas sin constancia y sin cola\n", $report['orphans']));
+
+    if ($report['oldest_pending_occurred_at'] === null) {
+        fwrite(STDOUT, "  más antigua       (nada pendiente)\n");
+    } else {
+        fwrite(STDOUT, sprintf(
+            "  más antigua       %s (hace %s)\n",
+            $report['oldest_pending_occurred_at'],
+            openclockin_seal_duration($report['oldest_pending_age_seconds'] ?? 0),
+        ));
+    }
+
+    if ($report['last_errors'] === []) {
+        fwrite(STDOUT, "últimos errores: (ninguno)\n");
+    } else {
+        fwrite(STDOUT, "últimos errores:\n");
+        foreach ($report['last_errors'] as $error) {
+            fwrite(STDOUT, sprintf(
+                "  - %s · intento %d · vuelve %s · %s\n",
+                $error['punch_uid'],
+                $error['attempts'],
+                $error['next_attempt_at'],
+                $error['error'],
+            ));
+        }
+    }
+
+    exit(0);
+}
+
+try {
+    $worker = SealWorker::fromEnvironment($pdo);
+    $report = $worker->run($limit);
+} catch (TransportRefused $e) {
+    fwrite(STDERR, 'no se puede sellar con esta configuración: ' . $e->getMessage() . "\n");
+    exit(2);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+
+fwrite(STDOUT, sprintf(
+    "intentos %d · selladas %d · en cola %d · revisión %d\n",
+    $report['attempts'],
+    $report['sealed'],
+    $report['failed'],
+    $report['review'],
+));
+
+foreach ($report['warnings'] as $warning) {
+    fwrite(STDERR, $warning . "\n");
+}
+
+exit(0);
+
+/** «128 s», «3 min», «2 h 5 min»: la edad de la marca más vieja sin sellar, en legible. */
+function openclockin_seal_duration(int $seconds): string
+{
+    if ($seconds < 90) {
+        return $seconds . ' s';
+    }
+    if ($seconds < 5400) {
+        return round($seconds / 60) . ' min';
+    }
+
+    return intdiv($seconds, 3600) . ' h ' . intdiv($seconds % 3600, 60) . ' min';
+}

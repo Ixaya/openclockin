@@ -6,6 +6,7 @@ namespace OpenClockIn;
 
 use DateTimeImmutable;
 use InvalidArgumentException;
+use OpenClockIn\Seal\SealQueue;
 use PDO;
 use RuntimeException;
 use Throwable;
@@ -51,6 +52,11 @@ final class Ledger
             ':canonical' => $canonical,
             ':record_hash' => $hashHex,
         ]);
+
+        // La cola de sellado nace con la marca y en su misma transacción: si la marca entra y
+        // esto no, nadie se acordaría de sellarla y la evidencia quedaría incompleta para
+        // siempre (el libro es append-only y no se puede arreglar a mano).
+        SealQueue::schedule($this->pdo, $record->uid);
 
         return $hashHex;
     }

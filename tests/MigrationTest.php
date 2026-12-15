@@ -4,13 +4,21 @@ declare(strict_types=1);
 
 namespace OpenClockIn\Tests;
 
+use DateTimeImmutable;
+use OpenClockIn\PunchCanonicalizer;
+use OpenClockIn\PunchRecord;
 use OpenClockIn\Tests\Support\TestDatabase;
+use OpenClockIn\Uuid;
 use PDO;
 use PHPUnit\Framework\TestCase;
 
 /**
  * Criterio de aceptación: las migraciones se aplican y se revierten limpias en una
  * base vacía, una a una.
+ *
+ * Orden vigente (las ramas de la v1, ya integradas):
+ *   0001 ledger · 0002 append-only · 0003 instante atado al documento (fix de integridad)
+ *   0004 acceso y alta · 0005 clave `_idem` del fichaje · 0006 cola de sellado
  */
 final class MigrationTest extends TestCase
 {
@@ -34,18 +42,18 @@ final class MigrationTest extends TestCase
 
         self::assertSame([], $this->tables($pdo), 'la base debe estar vacía antes de migrar');
 
-        self::assertSame(['0001', '0002', '0003', '0004'], $this->database->migrator()->up());
+        self::assertSame(['0001', '0002', '0003', '0004', '0005', '0006'], $this->database->migrator()->up());
         self::assertSame(
-            ['account', 'evidence_bundle', 'punch', 'punch_correction', 'punch_idem', 'seal', 'seal_refresh', 'session', 'shift', 'site', 'worker'],
+            ['account', 'evidence_bundle', 'punch', 'punch_correction', 'punch_idem', 'seal', 'seal_job', 'seal_refresh', 'session', 'shift', 'site', 'worker'],
             $this->tables($pdo),
         );
         self::assertTrue($this->viewExists($pdo, 'punch_status'));
 
         $status = $this->database->migrator()->status();
-        self::assertSame(['0001', '0002', '0003', '0004'], array_column($status, 'version'));
-        self::assertSame([true, true, true, true], array_column($status, 'applied'));
+        self::assertSame(['0001', '0002', '0003', '0004', '0005', '0006'], array_column($status, 'version'));
+        self::assertSame([true, true, true, true, true, true], array_column($status, 'applied'));
 
-        self::assertSame(['0004', '0003', '0002', '0001'], $this->database->migrator()->reset());
+        self::assertSame(['0006', '0005', '0004', '0003', '0002', '0001'], $this->database->migrator()->reset());
         self::assertSame([], $this->tables($pdo));
         self::assertFalse($this->viewExists($pdo, 'punch_status'));
         self::assertSame([], $this->functions($pdo), 'las funciones de inmutabilidad también se van');
@@ -62,20 +70,74 @@ final class MigrationTest extends TestCase
     {
         $this->database->migrate();
 
-        self::assertSame(['0004'], $this->database->migrator()->down(1));
-        self::assertNotContains('punch_idem', $this->tables($this->database->pdo()), 'la clave _idem era de la 0004');
+        self::assertSame(['0006'], $this->database->migrator()->down(1));
+        self::assertNotContains('seal_job', $this->tables($this->database->pdo()), 'la cola era de la 0006');
+        self::assertContains('seal', $this->tables($this->database->pdo()), 'las constancias ya emitidas siguen en pie');
+
+        self::assertSame(['0005'], $this->database->migrator()->down(1));
+        self::assertNotContains('punch_idem', $this->tables($this->database->pdo()), 'la clave _idem era de la 0005');
         self::assertContains('punch', $this->tables($this->database->pdo()), 'el libro sigue en pie');
 
-        self::assertSame(['0003'], $this->database->migrator()->down(1));
-        self::assertNotEmpty($this->tables($this->database->pdo()), 'el libro sigue en pie tras revertir sólo la 0003');
+        self::assertSame(['0004'], $this->database->migrator()->down(1));
+        self::assertNotEmpty($this->tables($this->database->pdo()), 'el libro sigue en pie tras revertir sólo la 0004');
         self::assertNotContains('account', $this->tables($this->database->pdo()));
-        self::assertFalse($this->columnExists($this->database->pdo(), 'site', 'active'), 'la columna active era de la 0003');
+        self::assertFalse($this->columnExists($this->database->pdo(), 'site', 'active'), 'la columna active era de la 0004');
+
+        self::assertSame(['0003'], $this->database->migrator()->down(1));
+        self::assertNotEmpty($this->tables($this->database->pdo()), 'el esquema sigue en pie tras revertir sólo la 0003');
 
         self::assertSame(['0002'], $this->database->migrator()->down(1));
         self::assertNotEmpty($this->tables($this->database->pdo()));
 
         self::assertSame(['0001'], $this->database->migrator()->down(1));
         self::assertSame([], $this->tables($this->database->pdo()));
+    }
+
+    /**
+     * La reversión de la 0003 no es un no-op: al quitarla, la columna y el documento pueden
+     * volver a discrepar en el instante, que es exactamente el hueco que la migración cierra.
+     */
+    public function testRevertingTheThirdMigrationRemovesTheInstantCheck(): void
+    {
+        $this->database->migrate()->seed();
+        $pdo = $this->database->pdo();
+
+        self::assertSame(['0006'], $this->database->migrator()->down(1));
+        self::assertSame(['0005'], $this->database->migrator()->down(1));
+        self::assertSame(['0004'], $this->database->migrator()->down(1));
+        self::assertSame(['0003'], $this->database->migrator()->down(1));
+
+        $uid = Uuid::v4();
+        $canonical = (new PunchCanonicalizer())->punch(new PunchRecord(
+            $uid,
+            'EMP-001',
+            'MTY-01',
+            '2026-12-13',
+            'in',
+            new DateTimeImmutable('2026-12-13T14:03:07.123456Z'),
+            'web',
+        ));
+
+        $statement = $pdo->prepare(
+            'INSERT INTO punch (uid, worker_id, site_id, shift_date, kind, occurred_at, origin, canonical, record_hash)
+             SELECT :uid, w.uid, s.uid, :shift_date, :kind, :occurred_at, :origin, :canonical, decode(:record_hash, \'hex\')
+               FROM worker w, site s WHERE w.code = :worker_code AND s.code = :site_code'
+        );
+        $statement->execute([
+            ':uid' => $uid,
+            ':shift_date' => '2026-12-13',
+            ':kind' => 'in',
+            ':occurred_at' => '2026-12-13 09:00:00',
+            ':origin' => 'web',
+            ':canonical' => $canonical,
+            ':record_hash' => hash('sha256', $canonical),
+            ':worker_code' => 'EMP-001',
+            ':site_code' => 'MTY-01',
+        ]);
+
+        $count = $pdo->prepare('SELECT count(*) FROM punch WHERE uid = :uid');
+        $count->execute([':uid' => $uid]);
+        self::assertSame(1, (int) $count->fetchColumn(), 'sin la 0003 la fila entra: por eso hizo falta');
     }
 
     public function testTheAuthTablesCarryTheirConstraints(): void

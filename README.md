@@ -58,8 +58,11 @@ composer test      # PHPUnit; no network, no PSC involved
 composer fixtures  # regenerates fixtures/ with openssl; see fixtures/README.md
 ```
 
-Not here yet, by design: HTTP transport to the PSC, verification of the token signature (A.5.1), and the
-re-stamping extensions.
+The transport that talks to the PSC and the sealing queue live outside this core (`src/Seal/`,
+`bin/seal-worker`): a mark is stored first and sealed when the authority answers, with retries
+that survive the PSC being down. See `docs/SEALING.md`.
+
+Not here yet, by design: the scheduled re-stamping (refresh) extensions.
 
 ## Documents
 
@@ -67,6 +70,7 @@ re-stamping extensions.
 |---|---|
 | `docs/SCOPE.md` | Scope of v1, with the norm cited by numeral (in Spanish; it is a decision document). |
 | `docs/EVIDENCE.md` | Evidence chain design: append-only ledger, deterministic canonicalization, how the hash is recomputed years later (in Spanish). |
+| `docs/SEALING.md` | Transport to the PSC and sealing queue: states, retry schedule, environment variables, what `bin/seal-worker --status` means (in Spanish). |
 
 ## Install and run
 
@@ -92,6 +96,20 @@ php bin/verify-chain --punch=<uid> --json
 `bin/verify-chain` exits with 1 when anything does not add up. Token signatures are checked
 with `openssl ts -verify`, not with our own code: if `openssl` is missing or no CA file is
 configured, the seal is reported as *not verified* rather than as good.
+
+To seal the marks that are still waiting for the PSC (run it from a timer, once a minute):
+
+```sh
+export OPENCLOCKIN_PSC_URL=https://psc.example/tst
+export OPENCLOCKIN_PSC_POLICY_OID=1.2.3.4.1
+export OPENCLOCKIN_TSA_CAFILE=/path/to/psc-ca.pem
+php bin/seal-worker             # one pass over the work that is due
+php bin/seal-worker --status    # pending, age of the oldest one, last errors
+```
+
+With `APP_ENV=production` the worker refuses to use the local test TSA
+(`fixtures/local-tsa`): those tokens are signed with a self-signed certificate and are not
+evidence. Without a configured PSC the product says «en cola de sellado», never «sellada».
 
 
 ## Licence
