@@ -26,11 +26,18 @@ use RuntimeException;
  *   6. que los refrendos refrenden el token anterior (A.4.2.f), no otra cosa, y que sus
  *      metadatos también salgan del token refrendado;
  *   7. que cada corrección apunte al hash de la marca que corrige (cadena lineal).
+ *
+ * Tiene dos entradas y un solo juego de comprobaciones:
+ *   - `verifyAll()`, contra la base (lo que hace `bin/verify-chain`);
+ *   - `verifyDocument()`, contra un paquete de evidencia descargado (lo que hace
+ *     `bin/verify-receipt`), donde el paso 2 no existe porque no hay fila: en su lugar se
+ *     comprueba que lo que el recibo **muestra** sea lo que dice el documento hasheado.
  */
 final class ChainVerifier
 {
+    /** Sin PDO, sólo sirve para verificar documentos descargados. */
     public function __construct(
-        private readonly PDO $pdo,
+        private readonly ?PDO $pdo,
         private readonly PunchCanonicalizer $canonicalizer = new PunchCanonicalizer(),
         private readonly ?OpensslTimestamp $timestampAuthority = null,
     ) {
@@ -45,7 +52,14 @@ final class ChainVerifier
      */
     public function verifyAll(): array
     {
-        $statement = $this->pdo->query(
+        $pdo = $this->pdo;
+        if ($pdo === null) {
+            throw new RuntimeException(
+                'La verificación de la cadena necesita base de datos; un recibo descargado se verifica con verifyDocument()'
+            );
+        }
+
+        $statement = $pdo->query(
             'SELECT p.uid, w.code AS worker_code, s.code AS site_code, p.kind, p.origin,
                     p.supersedes_uid, p.canonical, encode(p.record_hash, \'hex\') AS record_hash,
                     to_char(p.occurred_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS occurred_at_canon,
@@ -63,9 +77,9 @@ final class ChainVerifier
             $punches[] = $this->verifyPunch($row, $failures);
         }
 
-        $seals = (int) $this->pdo->query('SELECT count(*) FROM seal')->fetchColumn();
-        $refreshes = (int) $this->pdo->query('SELECT count(*) FROM seal_refresh')->fetchColumn();
-        $corrections = (int) $this->pdo->query('SELECT count(*) FROM punch_correction')->fetchColumn();
+        $seals = (int) $pdo->query('SELECT count(*) FROM seal')->fetchColumn();
+        $refreshes = (int) $pdo->query('SELECT count(*) FROM seal_refresh')->fetchColumn();
+        $corrections = (int) $pdo->query('SELECT count(*) FROM punch_correction')->fetchColumn();
 
         return [
             'punches' => $punches,
@@ -77,6 +91,245 @@ final class ChainVerifier
                 'seal_refreshes' => $refreshes,
             ],
         ];
+    }
+
+    /**
+     * Verifica un paquete de evidencia descargado (`openclockin/evidence/v1`) **sin base de
+     * datos y sin red**: lo único externo que usa es `openssl`, y si no está o falta la CA
+     * del PSC el sello sale «sin verificar», nunca «bueno».
+     *
+     * Devuelve el informe de una marca con la misma forma que `verifyAll()`, más la lista de
+     * fallos de ese informe. El veredicto se decide fuera, en `EvidenceReceipt::verdictOf()`.
+     *
+     * Una diferencia consciente con la ruta de la base: aquí no hay fila que reconstruir, así
+     * que el paso «el documento se reconstruye desde las columnas» se sustituye por «lo que el
+     * recibo muestra es lo que dice el documento hasheado» (`documento·bloque`). Sin esa
+     * comprobación, un paquete podría enseñar las 09:00 y comprometer un documento de las 12:00.
+     *
+     * @param array<string, mixed> $document
+     * @return array<string, mixed>
+     */
+    public function verifyDocument(array $document): array
+    {
+        $checks = [];
+        $record = $this->arrayField($document, 'record');
+        $canonical = $this->stringField($record, 'canonical');
+        $declaredHash = strtolower($this->stringField($record, 'sha256'));
+
+        $canonicalOk = $canonical !== '' && CanonicalJson::isCanonical($canonical);
+        $checks[] = $this->check(
+            'documento·canónico',
+            $canonicalOk,
+            $canonicalOk ? 'documento canónico bien formado' : 'el documento canónico del recibo NO es canónico (o falta)',
+        );
+
+        $computedHash = hash('sha256', $canonical);
+        $hashOk = $declaredHash !== '' && hash_equals($declaredHash, $computedHash);
+        $checks[] = $this->check(
+            'documento·hash',
+            $hashOk,
+            $hashOk
+                ? 'sha256:' . $declaredHash
+                : sprintf('el recibo declara %s y el documento da %s', $declaredHash === '' ? '(nada)' : $declaredHash, $computedHash),
+        );
+
+        $this->checkRecordBlock($record, $canonical, $checks);
+
+        $sealDocument = $this->arrayField($document, 'seal') === [] ? null : $this->arrayField($document, 'seal');
+        $sealReport = null;
+        $refreshes = [];
+
+        if ($sealDocument !== null) {
+            $seal = $this->stampFields($sealDocument);
+            $sealReport = $this->verifySeal($seal, $declaredHash, $checks);
+
+            // El refrendo sella el token del sello (A.4.2.f), no la marca.
+            foreach ($this->arrayField($document, 'seal_refreshes') as $refreshDocument) {
+                if (! is_array($refreshDocument)) {
+                    continue;
+                }
+                $refreshes[] = $this->verifyRefresh($this->stampFields($refreshDocument), $seal['token_sha256_hex'], $checks);
+            }
+        }
+
+        $correctionReport = null;
+        foreach ($this->arrayField($document, 'corrections') as $correctionDocument) {
+            if (! is_array($correctionDocument)) {
+                continue;
+            }
+            $correctionReport = $this->verifyCorrectionDocument(
+                $correctionDocument,
+                $this->stringField($record, 'punch_uid'),
+                $declaredHash,
+                $checks,
+            );
+        }
+
+        $failures = [];
+        foreach ($checks as $check) {
+            if ($check['ok'] !== true) {
+                $failures[] = sprintf('%s: %s', $check['name'], $check['detail']);
+            }
+        }
+
+        return [
+            'uid' => $this->stringField($record, 'punch_uid'),
+            'kind' => $this->stringField($record, 'kind'),
+            'origin' => $this->stringField($record, 'origin'),
+            'occurred_at' => $this->stringField($record, 'occurred_at'),
+            'shift_date' => $this->stringField($record, 'shift_date'),
+            'worker_code' => $this->stringField($record, 'worker_code'),
+            'site_code' => $this->stringField($record, 'site_code'),
+            'record_hash' => $declaredHash,
+            'checks' => $checks,
+            'seal' => $sealReport,
+            'seal_refreshes' => $refreshes,
+            'correction' => $correctionReport,
+            'failures' => $failures,
+            'ok' => $failures === [],
+        ];
+    }
+
+    /**
+     * Lo que el recibo enseña en claro tiene que ser lo que dice el documento que se hasheó:
+     * uid, tipo, origen, instante, día de trabajo, persona y centro. Es la comprobación que
+     * impide que un paquete muestre una hora y comprometa otra.
+     *
+     * @param array<string, mixed> $record
+     * @param list<array<string, mixed>> $checks
+     */
+    private function checkRecordBlock(array $record, string $canonical, array &$checks): void
+    {
+        $fields = ['kind', 'occurred_at', 'origin', 'punch_uid', 'shift_date', 'site_code', 'worker_code'];
+        $declared = json_decode($canonical, true);
+
+        if (! is_array($declared)) {
+            $checks[] = $this->check('documento·bloque', false, 'el documento canónico no se puede leer');
+
+            return;
+        }
+
+        $wrong = [];
+        foreach ($fields as $field) {
+            if (! array_key_exists($field, $record)) {
+                $wrong[] = $field . ' (no está en el recibo)';
+                continue;
+            }
+            $shown = $this->stringField($record, $field);
+            $hashed = $this->stringField($declared, $field);
+            if ($shown !== $hashed) {
+                $wrong[] = sprintf('%s: el recibo dice «%s» y el documento «%s»', $field, $shown, $hashed);
+            }
+        }
+
+        $checks[] = $this->check(
+            'documento·bloque',
+            $wrong === [],
+            $wrong === [] ? 'el recibo muestra los datos del documento hasheado' : implode('; ', $wrong),
+        );
+    }
+
+    /**
+     * Corrección vista desde un recibo: sin fila que reconstruir se comprueba que su documento
+     * sea canónico, que su hash sea el que el paquete declara y que comprometa **el hash
+     * vigente de esta marca** —el eslabón que impide cambiar la marca y su corrección a la vez—.
+     *
+     * @param array<string, mixed> $correction
+     * @param list<array<string, mixed>> $checks
+     * @return array<string, mixed>
+     */
+    private function verifyCorrectionDocument(
+        array $correction,
+        string $punchUid,
+        string $recordHash,
+        array &$checks,
+    ): array {
+        $canonical = $this->stringField($correction, 'canonical');
+        $declaredHash = strtolower($this->stringField($correction, 'record_sha256'));
+        $supersedesHash = strtolower($this->stringField($correction, 'supersedes_hash'));
+
+        $canonicalOk = $canonical !== '' && CanonicalJson::isCanonical($canonical);
+        $checks[] = $this->check(
+            'corrección·documento',
+            $canonicalOk,
+            $canonicalOk ? 'documento de la corrección canónico' : 'el documento de la corrección NO es canónico (o falta)',
+        );
+
+        $hashOk = $declaredHash !== '' && hash_equals($declaredHash, hash('sha256', $canonical));
+        $checks[] = $this->check(
+            'corrección·hash',
+            $hashOk,
+            $hashOk ? 'sha256:' . $declaredHash : 'el hash de la corrección NO verifica',
+        );
+
+        $linkOk = $recordHash !== '' && hash_equals($recordHash, $supersedesHash);
+        $checks[] = $this->check(
+            'corrección·enlace',
+            $linkOk,
+            $linkOk
+                ? 'apunta al hash vigente de la marca correlacionada'
+                : 'la corrección NO apunta al hash de la marca del recibo',
+        );
+
+        $document = json_decode($canonical, true);
+        $document = is_array($document) ? $document : [];
+        $targetOk = $punchUid !== ''
+            && $this->stringField($correction, 'corrects_uid') === $punchUid
+            && $this->stringField($document, 'supersedes_punch_uid') === $punchUid
+            && strtolower($this->stringField($document, 'supersedes_hash')) === $supersedesHash;
+        $checks[] = $this->check(
+            'corrección·marca',
+            $targetOk,
+            $targetOk ? 'la corrección corrige esta marca con este hash' : 'la corrección no señala a esta marca con este hash',
+        );
+
+        return [
+            'uid' => $this->stringField($correction, 'uid'),
+            'author' => $this->stringField($correction, 'author'),
+            'reason' => $this->stringField($correction, 'reason'),
+            'replaces_uid' => $this->stringField($correction, 'replaces_uid'),
+            'corrects_hash' => $supersedesHash,
+            'record_hash' => $declaredHash,
+        ];
+    }
+
+    /**
+     * Traduce un sello o un refrendo del paquete a la forma que usan las comprobaciones
+     * (la misma que devuelven las consultas de `seal` y `seal_refresh`).
+     *
+     * @param array<string, mixed> $stamp
+     * @return array<string, mixed>
+     */
+    private function stampFields(array $stamp): array
+    {
+        $genTime = $this->stringField($stamp, 'gen_time');
+
+        return [
+            'uid' => $this->stringField($stamp, 'uid'),
+            'policy_oid' => $this->stringField($stamp, 'policy_oid'),
+            'serial_number' => $this->stringField($stamp, 'serial_number'),
+            'gen_time' => $genTime,
+            'gen_time_canon' => $genTime,
+            'message_imprint_hex' => $this->stringField($stamp, 'message_imprint'),
+            'token_sha256_hex' => $this->stringField($stamp, 'token_sha256'),
+            'token_b64' => $this->stringField($stamp, 'token'),
+        ];
+    }
+
+    /** @param array<string, mixed> $row */
+    private function stringField(array $row, string $key): string
+    {
+        $value = $row[$key] ?? null;
+
+        return is_string($value) ? $value : (is_int($value) ? (string) $value : '');
+    }
+
+    /** @param array<string, mixed> $row @return array<mixed> */
+    private function arrayField(array $row, string $key): array
+    {
+        $value = $row[$key] ?? null;
+
+        return is_array($value) ? $value : [];
     }
 
     /**
@@ -142,6 +395,9 @@ final class ChainVerifier
 
         $refreshes = [];
         if ($seal !== null) {
+            // El token anterior es el del propio sello, que ya está en la fila: el refrendo
+            // (A.4.2.f) sella ese token, no la marca.
+            $previousTokenSha = (string) $seal['token_sha256_hex'];
             foreach ($this->fetchAll(
                 'SELECT uid, seal_uid, policy_oid, serial_number, gen_time,
                         to_char(gen_time AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS gen_time_canon,
@@ -151,7 +407,7 @@ final class ChainVerifier
                    FROM seal_refresh WHERE seal_uid = :uid ORDER BY gen_time, uid',
                 [':uid' => $seal['uid']],
             ) as $refresh) {
-                $refreshes[] = $this->verifyRefresh($refresh, (string) $seal['uid'], $checks);
+                $refreshes[] = $this->verifyRefresh($refresh, $previousTokenSha, $checks);
             }
         }
 
@@ -244,17 +500,13 @@ final class ChainVerifier
 
     /**
      * @param array<string, mixed> $refresh
+     * @param string $previousTokenSha SHA-256 (hex) del token que el refrendo tiene que sellar
      * @param list<array<string, mixed>> $checks
      * @return array<string, mixed>
      */
-    private function verifyRefresh(array $refresh, string $parentSealUid, array &$checks): array
+    private function verifyRefresh(array $refresh, string $previousTokenSha, array &$checks): array
     {
         $imprint = (string) $refresh['message_imprint_hex'];
-        $seal = $this->fetchRow(
-            'SELECT encode(token_sha256, \'hex\') AS token_sha256_hex FROM seal WHERE uid = :uid',
-            [':uid' => $parentSealUid],
-        );
-        $previousTokenSha = $seal === null ? '' : (string) $seal['token_sha256_hex'];
 
         $checks[] = $this->check(
             'refrendo·huella',
