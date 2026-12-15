@@ -7,6 +7,7 @@ namespace OpenClockIn\Tests;
 use InvalidArgumentException;
 use OpenClockIn\AccessDenied;
 use OpenClockIn\Actor;
+use OpenClockIn\Informe;
 use OpenClockIn\Ledger;
 use OpenClockIn\Portal;
 use OpenClockIn\PunchRecord;
@@ -85,6 +86,72 @@ final class PortalTest extends LedgerTestCase
         // El portal no publica horas trabajadas: son del informe y se piden allí.
         self::assertArrayNotHasKey('segundos', $trabajador);
         self::assertArrayNotHasKey('hhmm', $trabajador);
+    }
+
+    /**
+     * La invariante que el contrato promete: `enCurso` y la incidencia `jornada_incompleta` son
+     * la misma pregunta. Se contrastan las dos contra el mismo libro, forma por forma, para que
+     * no puedan volver a separarse sin que la suite lo diga.
+     *
+     * 15:00 UTC son las 09:00 en el centro (America/Monterrey, UTC−6 en diciembre).
+     */
+    public function testThePortalAndTheReportAgreeOnWhetherTheShiftIsOpen(): void
+    {
+        /** @var array<string, list<array{string, int}>> $formas hora UTC de cada marca */
+        $formas = [
+            'EMP-001' => [['in', 15], ['out', 18], ['in', 19]],              // volvió: abierto
+            'EMP-002' => [['in', 15], ['out', 18]],                         // cerrado
+            'EMP-003' => [['in', 15], ['meal_start', 18], ['meal_end', 19]], // comida sin salir: abierto
+            'EMP-004' => [['in', 15], ['out', 18], ['in', 19], ['out', 23]], // dos tramos cerrados
+            'EMP-005' => [['out', 18]],                                     // salida sin entrada
+        ];
+
+        foreach (array_keys($formas) as $codigo) {
+            if ($codigo !== 'EMP-001') {
+                $this->segundaPersona($codigo, 'Trabajador de Prueba');
+            }
+        }
+        foreach ($formas as $codigo => $marcas) {
+            foreach ($marcas as [$kind, $hora]) {
+                $this->marca($kind, sprintf('2026-12-13T%02d:00:00.000000Z', $hora), '2026-12-13', $codigo);
+            }
+        }
+
+        $portal = $this->porCodigo($this->portal('2026-12-13'));
+
+        $informe = new Informe($this->database->pdo());
+        $reporte = $informe->build(
+            $this->actor(),
+            $informe->periodo('', '2026-12-13', '2026-12-13', self::ZONA),
+        );
+
+        $jornadaAbierta = [];
+        /** @var list<array<string, mixed>> $trabajadores */
+        $trabajadores = $reporte['trabajadores'];
+        foreach ($trabajadores as $trabajador) {
+            $jornadaAbierta[(string) $trabajador['codigo']] = in_array(
+                Informe::INCIDENCIA_JORNADA_INCOMPLETA,
+                array_column($trabajador['dias'][0]['incidencias'], 'tipo'),
+                true,
+            );
+        }
+
+        self::assertCount(count($formas), $jornadaAbierta, 'el informe tiene que ver a las cinco personas');
+        foreach (array_keys($formas) as $codigo) {
+            self::assertSame(
+                $jornadaAbierta[$codigo],
+                $portal[$codigo]['enCurso'],
+                sprintf('%s: el portal y el informe no dicen lo mismo sobre si el día quedó abierto', $codigo),
+            );
+        }
+
+        // Quien salió al mediodía y volvió conserva su primera entrada y la última salida, pero
+        // está en turno: era justo lo que se perdía con «hay entrada y no hay salida».
+        self::assertFalse($jornadaAbierta['EMP-004'], 'dos tramos cerrados no dejan el día abierto');
+        self::assertSame('09:00', $portal['EMP-001']['entrada']);
+        self::assertSame('12:00', $portal['EMP-001']['salida']);
+        self::assertSame('en_turno', $portal['EMP-001']['estado']);
+        self::assertSame(2, $this->portal('2026-12-13')['totales']['enTurno'], 'EMP-001 y EMP-003');
     }
 
     public function testADayWithoutMarksShowsTheLastMarkOfAnotherDay(): void

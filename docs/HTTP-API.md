@@ -179,7 +179,7 @@ un cliente JSON, y un `303` a un formulario de entrada no le sirve de nada).
   "trabajadores": [{
     "codigo": "EMP-001", "nombre": "Trabajadora de Prueba 01", "activo": true,
     "estado": "en_turno", "entrada": "09:00", "salida": null, "enCurso": true,
-    "ultima": { "tipo": "entrada", "etiqueta": "Entrada", "dia": "2026-12-15",
+    "ultima": { "tipo": "entrada", "etiqueta": "entrada", "dia": "2026-12-15",
                 "horaLocal": "09:00", "servidorUtc": "…Z",
                 "sello": { "estado": "en_cola", "folio": null, "politica": null,
                            "selloUtc": null, "intentos": 0 } },
@@ -192,8 +192,10 @@ un cliente JSON, y un `303` a un formulario de entrada no le sirve de nada).
 Tres cosas que este contrato decide, y por qué:
 
 1. **No hay horas trabajadas aquí.** Se derivan sólo `entrada` (primera marca `in` vigente del
-   día), `salida` (última `out` vigente) y `enCurso` (hay entrada y no hay salida: la misma
-   condición con la que el informe declara `jornada_incompleta`). El tiempo trabajado, el de
+   día), `salida` (última `out` vigente) y `enCurso` (el día termina con el tramo abierto: la
+   última entrada o salida es una entrada; la misma condición con la que el informe cierra el
+   día con `jornada_incompleta`). `enCurso` **no** es «hay entrada y no hay salida»: quien sale
+   a las 12:00 y vuelve a las 13:00 tiene `salida` y está en turno. El tiempo trabajado, el de
    `GET /api/informe`, para que las dos pantallas no puedan contar cosas distintas.
 2. **El día y las horas locales los pone PostgreSQL.** `?dia=` por omisión es el del calendario
    del centro (`site.timezone`), el mismo que entraría en `shift_date`; `horaLocal` es la hora
