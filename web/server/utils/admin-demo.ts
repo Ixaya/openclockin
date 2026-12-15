@@ -63,7 +63,11 @@ export interface RespuestaAdmin {
  */
 export async function pedirComoAdmin(ruta: string, acepta = 'application/json'): Promise<RespuestaAdmin> {
   const primera = await conSesion(ruta, acepta)
-  if (primera.estado !== 303) return primera
+  // `303` es lo que contesta el API a una ruta con sesión cuando la cookie caducó. `401` es
+  // lo que contesta cuando la sesión ya no existe: el reinicio diario de datos hace
+  // `DROP SCHEMA`, y con el esquema se va la tabla `session`. Los dos casos se tratan igual
+  // —entrar una vez más y repetir—, o el panel se queda en 401 hasta reiniciar el proceso.
+  if (primera.estado !== 303 && primera.estado !== 401) return primera
 
   sesion = null
   return conSesion(ruta, acepta)
