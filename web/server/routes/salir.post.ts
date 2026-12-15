@@ -1,9 +1,15 @@
-import { cerrarSesion, csrfValido, sinCache } from '../utils/sesion'
+/**
+ * POST de salida. La sesión la borra el API —es suya— y aquí sólo se sigue su redirección.
+ */
+import { formularioCrudo, pedirPhp, TIPO_FORMULARIO } from '../utils/api-php'
+import { seguirAlApi } from '../utils/seguir'
 
 export default defineEventHandler(async (event) => {
-  sinCache(event)
-  const cuerpo = await readBody<Record<string, unknown>>(event).catch(() => ({}) as Record<string, unknown>)
-  if (!csrfValido(cuerpo)) return sendRedirect(event, '/fichar?error=csrf', 303)
-  cerrarSesion(event)
-  return sendRedirect(event, '/entrar', 303)
+  const cuerpo = await formularioCrudo(event)
+  try {
+    const respuesta = await pedirPhp(event, '/salir', { metodo: 'POST', cuerpo, tipo: TIPO_FORMULARIO })
+    return await seguirAlApi(event, respuesta, { volver: '/fichar' })
+  } catch {
+    return sendRedirect(event, '/fichar?error=api&api=0', 303)
+  }
 })

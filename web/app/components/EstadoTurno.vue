@@ -5,13 +5,13 @@
  * dispositivo. Sin JavaScript muestra el valor de la carga y lo dice.
  */
 import { computed } from 'vue'
-import type { EstadoTurnoApi, MarcaApi } from '~~/server/utils/estado'
+import type { EstadoTurno, Marca } from '~~/server/utils/contrato'
 import { duracion, horaLocal, diaCorto } from '~/utils/formato'
 import { useReloj } from '~/composables/useReloj'
 
 const props = defineProps<{
-  turno: EstadoTurnoApi | null
-  ultima: MarcaApi | null
+  turno: EstadoTurno | null
+  ultima: Marca | null
   ahoraUtc: string
   zona: string
 }>()
