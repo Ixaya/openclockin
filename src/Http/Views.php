@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace OpenClockIn\Http;
 
 use OpenClockIn\Actor;
+use OpenClockIn\TipoMarca;
 use OpenClockIn\Uuid;
 
 /**
- * HTML que sirve PHP, sin motor de plantillas: seis pantallas y un layout.
+ * HTML que sirve PHP, sin motor de plantillas: siete pantallas y un layout.
  *
  * Todo lo que viene de la base se escapa con `e()`; no hay una sola interpolación cruda.
  * Y los textos sólo dicen hechos comprobables: «con constancia de tiempo» o «en cola de
@@ -32,6 +33,12 @@ final class Views
         'centro' => 'No se pudo decidir el centro de trabajo de la marca: falta o no está disponible.',
         'idem' => 'El formulario llegó sin una clave de envío válida. Vuelve a cargar la página y reintenta.',
         'sinpersona' => 'Esta cuenta no representa a una persona que fiche.',
+        'motivo' => 'El motivo de la corrección es obligatorio: hay que explicar por qué se corrige la marca (3 caracteres como mínimo).',
+        'marca' => 'Esa marca no existe en el registro.',
+        'yacorregida' => 'Esa marca ya está corregida: para cambiarla otra vez se corrige la marca que la sustituye.',
+        'hora' => 'La hora corregida no es válida: usa HH:MM en formato de 24 horas.',
+        'dia' => 'El día de trabajo no es válido: usa el calendario (AAAA-MM-DD).',
+        'corregida' => 'Corrección registrada: la marca original no se tocó y queda la nueva con su autor y su motivo.',
     ];
 
     private const TIPOS = [
@@ -198,6 +205,118 @@ final class Views
         return self::layout('Marcas', $content, $actor, $csrf);
     }
 
+    /**
+     * Pantalla de corrección: buscar persona y día, ver sus marcas y corregir una.
+     *
+     * Lo que se pinta y lo que no:
+     *  · una marca corregida muestra **quién** la corrigió, **cuándo** y **por qué**; no
+     *    ofrece corregirla otra vez, porque la cadena es lineal;
+     *  · una marca vigente ofrece el formulario, y ese formulario **no lleva campo de
+     *    autor**: el autor es la cuenta de la sesión;
+     *  · no hay ningún botón de editar ni de borrar una marca. La base tampoco lo
+     *    aceptaría (trigger `punch_append_only`), pero la pantalla ni lo intenta.
+     *
+     * @param list<array{uid: string, worker_code: string, kind: string, tipo: string, occurred_at: string, occurred_local: string, origin: string, supersedes: string|null, sealed: bool, corrected: bool, superseded_by: string|null, correction_author: string|null, correction_reason: string|null, corrected_at_local: string|null, correctable: bool}> $punches
+     */
+    public static function correcciones(
+        Actor $actor,
+        array $punches,
+        string $workerCode,
+        string $dia,
+        string $csrf,
+        string $error = '',
+        string $motivo = '',
+    ): string {
+        $content = '<section><h1>Corregir marca</h1>' . self::aviso($error, $motivo)
+            . '<p class="nota">Corregir no edita la marca: escribe una marca nueva que la sustituye y deja '
+            . 'la original como estaba, con el autor y el motivo en el registro. Una marca ya corregida no se '
+            . 'corrige otra vez: se corrige la marca que la sustituye.</p>'
+            . '<form method="get" action="/corregir-marca">'
+            . '<p><label for="correccion-codigo">Código del trabajador</label>'
+            . '<input id="correccion-codigo" name="worker_code" value="' . self::e($workerCode) . '" required placeholder="EMP-001">'
+            . '<label for="correccion-dia">Día de trabajo (vacío = el último con marcas)</label>'
+            . '<input id="correccion-dia" name="dia" type="date" value="' . self::e($dia) . '">'
+            . '<button type="submit">Buscar</button></p></form>';
+
+        if ($workerCode !== '') {
+            $content .= '<h2>' . self::e($workerCode)
+                . ($dia === '' ? '' : ' · ' . self::e($dia))
+                . '</h2>'
+                . self::tablaCorrecciones($punches, $workerCode, $dia, $csrf);
+        }
+
+        return self::layout('Corregir marca', $content . '</section>', $actor, $csrf);
+    }
+
+    /**
+     * @param list<array{uid: string, worker_code: string, kind: string, tipo: string, occurred_at: string, occurred_local: string, origin: string, supersedes: string|null, sealed: bool, corrected: bool, superseded_by: string|null, correction_author: string|null, correction_reason: string|null, corrected_at_local: string|null, correctable: bool}> $punches
+     */
+    private static function tablaCorrecciones(array $punches, string $workerCode, string $dia, string $csrf): string
+    {
+        if ($punches === []) {
+            return '<p class="nota">No hay marcas de ' . self::e($workerCode) . ' ese día.</p>';
+        }
+
+        $rows = '';
+        foreach ($punches as $punch) {
+            $rows .= '<tr>'
+                . '<td>' . self::e($punch['occurred_local'])
+                . '<br><span class="nota">' . self::e($punch['occurred_at']) . '</span></td>'
+                . '<td>' . self::e(TipoMarca::etiqueta($punch['tipo'])) . '</td>'
+                . '<td>' . self::e($punch['origin']) . '</td>'
+                . '<td>' . ($punch['corrected'] ? 'corregida' : 'vigente')
+                . ($punch['supersedes'] === null
+                    ? ''
+                    : '<br><span class="nota">sustituye a ' . self::e(substr((string) $punch['supersedes'], 0, 8)) . '…</span>')
+                . '</td>'
+                . '<td>' . self::correccionDeLaMarca($punch, $workerCode, $dia, $csrf) . '</td>'
+                . '</tr>';
+        }
+
+        return '<table><thead><tr><th>Hora del centro (UTC)</th><th>Marca</th><th>Origen</th>'
+            . '<th>Estado</th><th>Corrección</th></tr></thead><tbody>' . $rows . '</tbody></table>';
+    }
+
+    /**
+     * @param array{uid: string, tipo: string, occurred_local: string, corrected: bool, correction_author: string|null, correction_reason: string|null, corrected_at_local: string|null} $punch
+     */
+    private static function correccionDeLaMarca(array $punch, string $workerCode, string $dia, string $csrf): string
+    {
+        if ($punch['corrected']) {
+            return '<span class="nota">por <strong>' . self::e((string) $punch['correction_author']) . '</strong>'
+                . ($punch['corrected_at_local'] === null ? '' : ' el ' . self::e((string) $punch['corrected_at_local']))
+                . '</span><br>' . self::e((string) $punch['correction_reason']);
+        }
+
+        $uid = self::e($punch['uid']);
+
+        return '<form method="post" action="/corregir-marca">'
+            . self::csrf($csrf)
+            . '<input type="hidden" name="marca" value="' . $uid . '">'
+            . '<input type="hidden" name="worker_code" value="' . self::e($workerCode) . '">'
+            . '<input type="hidden" name="dia" value="' . self::e($dia) . '">'
+            . '<label class="oculto" for="tipo-' . $uid . '">Tipo de la marca corregida</label>'
+            . '<select id="tipo-' . $uid . '" name="tipo">' . self::opcionesTipo($punch['tipo']) . '</select>'
+            . '<label class="oculto" for="hora-' . $uid . '">Hora corregida (HH:MM)</label>'
+            . '<input id="hora-' . $uid . '" name="hora" value="' . self::e($punch['occurred_local']) . '"'
+            . ' pattern="([01][0-9]|2[0-3]):[0-5][0-9]" size="5" required>'
+            . '<label class="oculto" for="motivo-' . $uid . '">Motivo de la corrección</label>'
+            . '<input id="motivo-' . $uid . '" name="motivo" required maxlength="1000" placeholder="por qué se corrige">'
+            . '<button type="submit">Corregir</button></form>';
+    }
+
+    /** Los seis tipos, con el de la marca corregida preseleccionado. */
+    private static function opcionesTipo(string $actual): string
+    {
+        $options = '';
+        foreach (TipoMarca::INTERFAZ as $tipo) {
+            $options .= '<option value="' . self::e($tipo) . '"' . ($tipo === $actual ? ' selected' : '') . '>'
+                . self::e(TipoMarca::etiqueta($tipo)) . '</option>';
+        }
+
+        return $options;
+    }
+
     /** @param list<array{code: string, full_name: string, active: bool, role: string|null, login: string|null, has_pin: bool}> $workers */
     public static function workers(Actor $actor, array $workers, string $csrf, string $error = '', string $motivo = ''): string
     {
@@ -334,6 +453,7 @@ final class Views
                 . ' <a href="/panel">Panel</a>'
                 . ($actor->workerCode === null ? '' : ' <a href="/fichar">Fichar</a>')
                 . ' <a href="/marcas">Marcas</a>'
+                . ($actor->mayCorrectPunches() ? ' <a href="/corregir-marca">Corregir marca</a>' : '')
                 . ($actor->canAdminister()
                     ? ' <a href="/admin/trabajadores">Personas</a> <a href="/admin/centros">Centros</a>'
                     : '')

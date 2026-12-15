@@ -8,6 +8,8 @@ use InvalidArgumentException;
 use OpenClockIn\AccessDenied;
 use OpenClockIn\Actor;
 use OpenClockIn\Auth;
+use OpenClockIn\Correccion;
+use OpenClockIn\CorreccionRechazada;
 use OpenClockIn\Estado;
 use OpenClockIn\Fichaje;
 use OpenClockIn\FichajeRechazado;
@@ -85,6 +87,8 @@ final class App
             $path === '/fichar' && $method === 'POST' => $this->fichar($request, $session),
             $path === '/fichar' => $this->ficharForm($request, $session),
             $path === '/api/estado' && $method === 'GET' => $this->estado($request, $session),
+            $path === '/corregir-marca' && $method === 'POST' => $this->corregirMarca($request, $session),
+            $path === '/corregir-marca' => $this->correcciones($request, $session),
             $path === '/', $path === '/panel' => $this->panel($session),
             $path === '/marcas' => $this->punches($request, $session),
             $path === '/admin/trabajadores' && $method === 'POST' => $this->createWorker($request, $session),
@@ -273,6 +277,121 @@ final class App
         ));
     }
 
+    /**
+     * Pantalla de corrección: buscar persona y día, ver las marcas y corregir una.
+     *
+     * Es la única puerta de escritura sobre marcas que ya existen, y no escribe sobre
+     * ellas: manda a `Correccion`, que añade una marca y su fila de corrección. No hay
+     * aquí ningún camino para editar ni borrar, y la base tampoco lo aceptaría.
+     */
+    private function correcciones(Request $request, Session $session): Response
+    {
+        $actor = $this->requireCorrector($session);
+        if ($actor === null) {
+            return $this->sessionExpired();
+        }
+
+        $code = trim($request->query('worker_code'));
+        $dia = trim($request->query('dia'));
+
+        if ($code === '') {
+            return Response::html(Views::correcciones(
+                $actor,
+                [],
+                '',
+                '',
+                $session->csrfToken(),
+                $request->query('error'),
+                $request->query('motivo'),
+            ));
+        }
+
+        if ($dia === '') {
+            // El día que se abre por defecto es el último con marcas de esa persona: no se
+            // adivina en qué zona horaria está mirando quien corrige.
+            $dia = (new PunchReader($this->pdo))->lastDay($actor, $code)
+                ?? Instant::serverClock($this->pdo)['day'];
+        }
+
+        if (! self::isCalendarDay($dia)) {
+            return Response::html(Views::correcciones(
+                $actor,
+                [],
+                $code,
+                '',
+                $session->csrfToken(),
+                'dia',
+                '',
+            ));
+        }
+
+        return Response::html(Views::correcciones(
+            $actor,
+            (new PunchReader($this->pdo))->forDay($actor, $code, $dia),
+            $code,
+            $dia,
+            $session->csrfToken(),
+            $request->query('error'),
+            $request->query('motivo'),
+        ));
+    }
+
+    /**
+     * `POST /corregir-marca`: la marca corregida se escribe con `Ledger::correctPunch()`.
+     *
+     * El autor sale de la sesión; si el formulario manda un nombre, se ignora (lo fija
+     * `CorreccionHttpTest`). Un motivo vacío no llega al libro: contesta `?error=motivo`.
+     */
+    private function corregirMarca(Request $request, Session $session): Response
+    {
+        $actor = $this->requireCorrector($session);
+        if ($actor === null) {
+            return $this->sessionExpired();
+        }
+        if (! $session->csrfIsValid($request->post('_csrf'))) {
+            return Response::redirect(self::backToTheScreen($request, 'csrf'));
+        }
+
+        try {
+            $result = (new Correccion($this->pdo))->corregir(
+                $actor,
+                $request->post('marca'),
+                $request->post('tipo'),
+                $request->post('hora'),
+                $request->post('motivo'),
+            );
+        } catch (CorreccionRechazada $e) {
+            return Response::redirect(self::backToTheScreen($request, $e->reason));
+        }
+
+        return Response::redirect(
+            self::backToTheScreen($request, 'corregida') . '&marca=' . rawurlencode($result['uid'])
+        );
+    }
+
+    /** Volver a la misma búsqueda, con el aviso: un F5 no repite la corrección. */
+    private static function backToTheScreen(Request $request, string $error): string
+    {
+        $query = ['error' => $error];
+        $code = trim($request->post('worker_code'));
+        $dia = trim($request->post('dia'));
+        if ($code !== '') {
+            $query['worker_code'] = $code;
+        }
+        if ($dia !== '') {
+            $query['dia'] = $dia;
+        }
+
+        return '/corregir-marca?' . http_build_query($query);
+    }
+
+    private static function isCalendarDay(string $value): bool
+    {
+        $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+
+        return $parsed instanceof \DateTimeImmutable && $parsed->format('Y-m-d') === $value;
+    }
+
     private function workers(Request $request, Session $session): Response
     {
         $actor = $this->requireAdmin($session);
@@ -435,6 +554,22 @@ final class App
         }
         if (! $actor->canAdminister()) {
             throw AccessDenied::because('Sólo el rol administrador da de alta personas y centros.');
+        }
+
+        return $actor;
+    }
+
+    /** Devuelve el actor que puede corregir marcas, o null si no hay sesión. Si no puede, 403. */
+    private function requireCorrector(Session $session): ?Actor
+    {
+        $actor = $this->actor($session);
+        if ($actor === null) {
+            return null;
+        }
+        if (! $actor->mayCorrectPunches()) {
+            throw AccessDenied::because(
+                'Sólo supervisión y administración corrigen marcas: quien ficha no corrige las suyas.'
+            );
         }
 
         return $actor;
