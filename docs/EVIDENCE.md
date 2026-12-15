@@ -3,10 +3,11 @@
 Documento de diseño del registro. Lo que aquí se escribe es lo que el código hace; si
 alguna vez difieren, manda este documento y el código está mal.
 
-> **Alcance.** Esta pieza deja el modelo de datos y la garantía de inmutabilidad. **No**
-> implementa el sellado ni la cola de sellado (otra pieza del producto), y **no** hay PSC
-> contratado: los tokens de `fixtures/local-tsa/` los genera una TSA local de pruebas y no
-> valen como constancia.
+> **Alcance.** Esta pieza deja el modelo de datos y la garantía de inmutabilidad. El sello lo
+> emite el PSC a través de `src/Seal/` y la cola `seal_job` (ver `docs/SEALING.md`); lo que
+> aquí se describe es qué se guarda y cómo se comprueba. Y **no** hay PSC contratado: los
+> tokens de `fixtures/local-tsa/` los genera una TSA local de pruebas y no valen como
+> constancia.
 
 ## 1 · La regla que manda
 
@@ -106,6 +107,11 @@ funciona en un servidor y falla en otro.
   de **ese token**, no el de la marca. Lo impone la base igual que en `seal`.
 - `evidence_bundle` registra cada paquete emitido (documento canónico + hash + sello +
   refrendos + correcciones) con su propio SHA-256. Cada descarga queda también inmutable.
+- `seal_job` es la **cola** de sellado: qué marca falta por sellar, cuántos intentos lleva y
+  cuándo toca el siguiente. Nace con la marca, en su misma transacción, y a diferencia de las
+  tablas de evidencia **sí se actualiza** (no lleva los triggers de la `0002`): su inmutable es
+  el `seal` que apunta a la marca, no la cola. Se puede vaciar de trabajos sellados sin tocar
+  una sola marca. Detalle en `docs/SEALING.md`.
 
 ## 5 · Cómo se comprueba
 
@@ -145,3 +151,7 @@ Los triggers protegen también al dueño de la tabla, pero conviene que la aplic
 dueña de nada: el rol de la aplicación debería tener `INSERT`, `SELECT` y `REFERENCES` sobre
 `punch`, `punch_correction`, `seal`, `seal_refresh` y `evidence_bundle`, y nada más. Un
 `REVOKE` no protege al dueño; el trigger sí, y por eso están los dos.
+
+`seal_job` es la excepción, y no por descuido: es una cola de trabajo, no evidencia, así que
+el rol de la aplicación necesita también `UPDATE` sobre ella (el worker mueve estados e
+intentos). Lo que no puede tocar es la marca que la cola referencia.

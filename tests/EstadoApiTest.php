@@ -8,6 +8,7 @@ use OpenClockIn\Http\App;
 use OpenClockIn\Http\Request;
 use OpenClockIn\Http\Response;
 use OpenClockIn\Ledger;
+use OpenClockIn\Seal\SealQueue;
 use OpenClockIn\Session;
 use OpenClockIn\Staff;
 
@@ -152,8 +153,47 @@ final class EstadoApiTest extends LedgerTestCase
 
         /** @var array<string, mixed> $sellado */
         $sellado = $estado['sellado'];
-        self::assertFalse($sellado['activo'], 'el transporte al PSC es de otra pieza');
+        self::assertFalse($sellado['activo'], 'sin OPENCLOCKIN_PSC_URL no hay PSC contratado: no se dice que sí');
         self::assertSame(3, $sellado['enCola']);
+    }
+
+    public function testWithAPscConfiguredTheStateSaysSealingIsOn(): void
+    {
+        $ledger = new Ledger($this->database->pdo());
+        $ledger->appendPunch($this->punch($this->newUid(), $this->ago('5 minutes'), 'in'));
+
+        $previous = getenv('OPENCLOCKIN_PSC_URL');
+        putenv('OPENCLOCKIN_PSC_URL=https://psc.example/tst');
+
+        try {
+            /** @var array<string, mixed> $sellado */
+            $sellado = $this->estado($this->login('EMP-001'))['sellado'];
+            self::assertTrue($sellado['activo'], 'hay PSC configurado y la pantalla lo puede decir');
+            self::assertSame(1, $sellado['enCola'], 'pero la marca todavía no tiene sello');
+        } finally {
+            putenv($previous === false ? 'OPENCLOCKIN_PSC_URL' : 'OPENCLOCKIN_PSC_URL=' . $previous);
+        }
+    }
+
+    /**
+     * `sello.intentos` no es un cero de adorno: es lo que la cola lleva gastado en esa marca,
+     * y es lo que explica «en cola» cuando el PSC lleva un rato sin contestar.
+     */
+    public function testTheQueueAttemptsAreVisibleForAMarkThatIsNotSealedYet(): void
+    {
+        $uid = $this->newUid();
+        (new Ledger($this->database->pdo()))->appendPunch($this->punch($uid, $this->ago('5 minutes'), 'in'));
+
+        $queue = new SealQueue($this->database->pdo());
+        $job = $queue->claim(1)[0];
+        $queue->markFailed($job['uid'], $job['attempts'], 'el PSC no contesta');
+
+        $estado = $this->estado($this->login('EMP-001'));
+        /** @var list<array<string, mixed>> $periodo */
+        $periodo = $estado['periodo'];
+
+        self::assertSame(1, $periodo[0]['sello']['intentos']);
+        self::assertSame('en_cola', $periodo[0]['sello']['estado'], 'un intento fallido no es un sello');
     }
 
     public function testTheConfirmationIsOnlyForTheMarkTheWorkerOwns(): void

@@ -148,6 +148,12 @@ se puede purgar. La clave **no** vive en `punch`: el documento canónico v1 est�
 nueve campos, y añadirle uno que depende del cliente cambiaría el hash de todas las marcas,
 incluidas las ya emitidas.
 
+`0006_seal_job` añade `seal_job`, la cola de sellado: se crea en la misma transacción que la
+marca y sí se actualiza. El contrato de `/api/estado` no cambia, pero dos campos dejan de ser
+constantes: `sellado.activo` dice si hay un PSC configurado (`OPENCLOCKIN_PSC_URL`) y
+`sello.intentos` dice los intentos que la cola lleva gastados en esa marca. Mientras no haya
+sello, la marca sigue diciendo `en_cola`, nunca `sellada`. Detalle en `docs/SEALING.md`.
+
 El rol de la aplicación sigue la regla de `docs/EVIDENCE.md` §6: `INSERT`, `SELECT` y
 `REFERENCES` sobre las tablas del libro, y nada más. Dar de baja a una persona es un `UPDATE`
 sobre `worker`/`site`, que son datos maestros, no evidencia.
