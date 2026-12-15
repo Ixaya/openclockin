@@ -23,8 +23,12 @@
 # Sin PSC contratado esto levanta igual: se ficha y se guarda, y las marcas quedan «en cola
 # de sellado». Lo que no hay es constancia de tiempo válida, y el log del contenedor `php`
 # lo dice al arrancar. Se contrata aparte (decisión de quien instala, no del software).
-
-name: openclockin
+#
+# El proyecto de Compose NO se fija aquí a propósito: lo pone el nombre del directorio (o
+# `docker compose -p <nombre>`). Un `name:` fijo haría que una segunda instalación en el
+# mismo host adoptara el proyecto de la primera y recreara sus contenedores, y que las dos
+# compartieran volumen (`<proyecto>_db-data`). Para convivir con otra instalación: clona en
+# otro directorio o levanta con `-p openclockin-2`, y usa ese `-p` en todos los comandos.
 
 x-logging: &logging
   driver: json-file
@@ -130,7 +134,7 @@ services:
       OPENCLOCKIN_API_PHP: ${OPENCLOCKIN_API_PHP:-http://nginx:8081}
       # Enlace visible al código fuente que corre (AGPL §13). Quien instala apunta aquí a su
       # propia copia; el valor por defecto es el repositorio de origen.
-      NUXT_PUBLIC_SOURCE_URL: ${OPENCLOCKIN_SOURCE_URL:-https://pm.ixaya.com/plugins/git/ixaya/openclockin}
+      NUXT_PUBLIC_SOURCE_URL: ${OPENCLOCKIN_SOURCE_URL:-https://github.com/Ixaya/openclockin}
       HOST: 0.0.0.0
       PORT: "3000"
       NODE_OPTIONS: --max-old-space-size=192

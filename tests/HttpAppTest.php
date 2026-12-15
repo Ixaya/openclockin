@@ -190,6 +190,35 @@ final class HttpAppTest extends LedgerTestCase
         self::assertMatchesRegularExpression('/name="_csrf" value="[0-9a-f]{64}"/', $own->body);
     }
 
+    public function testAnAdministratorComingFromTheMenuGetsTheMarksPageAndNotAnError(): void
+    {
+        // G5: el menú de administración tiene `<a href="/marcas">Marcas</a>`. Un admin no
+        // está enlazado a una persona que fiche, así que sin código pedido la página tiene
+        // que pedir de quién —no contestar 400 con «Sin marcas que mostrar».
+        $cookie = $this->cookieOf($this->login('admin@ixaya.test', self::PASSWORD)['response']);
+
+        $page = $this->get('/marcas', $cookie);
+
+        self::assertSame(200, $page->status, 'un enlace del menú no puede llevar a una página de error');
+        self::assertStringContainsString('name="worker_code"', $page->body, 'la página no pide de quién');
+        self::assertStringContainsString('Escribe el código del trabajador', $page->body);
+        self::assertStringNotContainsString('Sin marcas que mostrar', $page->body);
+        self::assertStringNotContainsString('<tr><td>', $page->body, 'no inventa marcas que nadie pidió');
+    }
+
+    public function testAnAdministratorSeesTheMarksOfTheCodeTheyAskFor(): void
+    {
+        $ledger = new Ledger($this->database->pdo());
+        $ledger->appendPunch($this->punch($this->newUid()));
+
+        $cookie = $this->cookieOf($this->login('admin@ixaya.test', self::PASSWORD)['response']);
+        $page = $this->get('/marcas?worker_code=EMP-001', $cookie);
+
+        self::assertSame(200, $page->status);
+        self::assertStringContainsString('EMP-001', $page->body);
+        self::assertSame(1, substr_count($page->body, '<tr><td>'), 'la marca de la persona consultada');
+    }
+
     public function testThePanelShowsOnlyTheMarksOfTheSignedInWorker(): void
     {
         $this->database->pdo()

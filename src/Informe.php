@@ -336,7 +336,10 @@ final class Informe
                 '',
                 (string) $trabajador['hhmm'],
                 (string) $trabajador['horas'],
-                sprintf('%d incidencias', $trabajador['incidencias']),
+                sprintf(
+                    (int) $trabajador['incidencias'] === 1 ? '%d incidencia' : '%d incidencias',
+                    $trabajador['incidencias'],
+                ),
             ]);
         }
 

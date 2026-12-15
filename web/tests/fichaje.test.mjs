@@ -230,6 +230,21 @@ test('sin sesión, el fichaje manda a entrar', async () => {
   assert.ok(/\/entrar\?motivo=sesion/.test(pagina.ubicacion), `mandó a ${pagina.ubicacion}`)
 })
 
+test('un admin que abre el fichaje ve su aviso, no «tu sesión terminó»', async () => {
+  // G10: con sesión de administración viva, /fichar mandaba a /entrar?motivo=sesion y la
+  // pantalla decía «Tu sesión terminó». La cuenta no ficha, pero la sesión está abierta.
+  const jar = tarro()
+  await entrar(jar, 'admin')
+
+  const pagina = await html('/fichar', jar)
+
+  assert.equal(pagina.estado, 200, `contestó ${pagina.estado} → ${pagina.ubicacion}`)
+  assert.equal(pagina.ubicacion, '', 'no debe redirigir a entrar')
+  assert.ok(/Esta cuenta no ficha/.test(pagina.cuerpo), 'no avisa de que la cuenta no ficha')
+  assert.ok(/administración/.test(pagina.cuerpo), 'no explica por qué')
+  assert.ok(!/Tu sesión terminó/.test(pagina.cuerpo), 'acusa a la sesión de algo que no pasó')
+})
+
 test('credenciales incorrectas no abren sesión y se dice por qué', async () => {
   const jar = tarro()
   const pagina = await html('/entrar', jar)
@@ -246,7 +261,7 @@ test('credenciales incorrectas no abren sesión y se dice por qué', async () =>
   assert.equal(fichar.estado, 302, 'una contraseña falsa abrió sesión')
 })
 
-test('el estado que pinta la pantalla es el del API: once claves, sin caché y con su hora', async () => {
+test('el estado que pinta la pantalla es el del API: claves del contrato, sin caché y con su hora', async () => {
   const jar = tarro()
   await entrar(jar, EMP_2)
   const respuesta = await html('/api/estado', jar)
@@ -259,6 +274,7 @@ test('el estado que pinta la pantalla es el del API: once claves, sin caché y c
     'acciones',
     'centro',
     'confirmacion',
+    'cuenta',
     'formulario',
     'modo',
     'periodo',
@@ -269,6 +285,7 @@ test('el estado que pinta la pantalla es el del API: once claves, sin caché y c
     'ultima'
   ])
   assert.equal(cuerpo.trabajador.id, EMP_2)
+  assert.deepEqual(cuerpo.cuenta, { codigo: EMP_2, rol: 'worker' })
   assert.equal(cuerpo.modo, 'web')
   assert.equal(cuerpo.sellado.activo, false, 'el API dice que sella sin PSC')
 })

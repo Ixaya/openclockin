@@ -96,6 +96,10 @@ final class Estado
             ],
             // El terminal por PIN es de otra pieza; hoy toda marca nace en la web.
             'modo' => 'web',
+            // Quién tiene la sesión, si alguien la tiene. `null` es «no hay sesión»; una
+            // cuenta con rol pero sin persona (`workerCode` null) es «esta cuenta no ficha»,
+            // y la interfaz no puede confundir una cosa con la otra.
+            'cuenta' => $actor === null ? null : ['codigo' => $actor->code, 'rol' => $actor->role->value],
             'trabajador' => null,
             'centro' => $site === null ? null : [
                 'id' => $site['code'],

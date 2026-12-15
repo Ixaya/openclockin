@@ -64,7 +64,7 @@ final class AgplSourceLinkTest extends LedgerTestCase
 
         self::assertSame(200, $response->status);
         self::assertStringContainsString(
-            'https://pm.ixaya.com/plugins/git/ixaya/openclockin',
+            'https://github.com/Ixaya/openclockin',
             $response->body,
             '/entrar no lleva enlace al código fuente',
         );
@@ -84,7 +84,7 @@ final class AgplSourceLinkTest extends LedgerTestCase
             $response->body,
             'quien instala tiene que poder ofrecer su propia copia',
         );
-        self::assertStringNotContainsString('pm.ixaya.com/plugins/git/ixaya/openclockin', $response->body);
+        self::assertStringNotContainsString('https://github.com/Ixaya/openclockin', $response->body);
     }
 
     private function app(): App

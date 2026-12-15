@@ -16,7 +16,7 @@ export default defineNuxtConfig({
   // instala apunta a su propia copia, con sus cambios, sin recompilar la interfaz.
   runtimeConfig: {
     public: {
-      sourceUrl: 'https://pm.ixaya.com/plugins/git/ixaya/openclockin'
+      sourceUrl: 'https://github.com/Ixaya/openclockin'
     }
   },
 

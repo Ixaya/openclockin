@@ -31,6 +31,30 @@ final class TstInfo
     private const OID_TST_INFO = '1.2.840.113549.1.9.16.1.4';
 
     /**
+     * Nombres cortos de los atributos de un `Name` (RFC 5280 §4.1.2.4): openssl usa los
+     * mismos al imprimir `DirName:`. Un OID que no esté aquí se muestra punteado.
+     */
+    private const ATRIBUTOS = [
+        '2.5.4.3' => 'CN',
+        '2.5.4.4' => 'SN',
+        '2.5.4.5' => 'serialNumber',
+        '2.5.4.6' => 'C',
+        '2.5.4.7' => 'L',
+        '2.5.4.8' => 'ST',
+        '2.5.4.9' => 'street',
+        '2.5.4.10' => 'O',
+        '2.5.4.11' => 'OU',
+        '2.5.4.12' => 'title',
+        '2.5.4.15' => 'businessCategory',
+        '2.5.4.17' => 'postalCode',
+        '2.5.4.42' => 'GN',
+        '2.5.4.97' => 'organizationIdentifier',
+        '1.2.840.113549.1.9.1' => 'emailAddress',
+        '0.9.2342.19200300.100.1.1' => 'UID',
+        '0.9.2342.19200300.100.1.25' => 'DC',
+    ];
+
+    /**
      * @param list<TstInfoExtension> $extensions
      */
     private function __construct(
@@ -41,6 +65,7 @@ final class TstInfo
         private readonly \DateTimeImmutable $genTime,
         private readonly array $extensions,
         private readonly ?string $nonce,
+        private readonly ?string $tsaSubject,
         private readonly string $raw,
     ) {
     }
@@ -77,6 +102,7 @@ final class TstInfo
         $genTime = self::parseGeneralizedTime($fields[4]);
         $extensions = [];
         $nonce = null;
+        $tsaSubject = null;
 
         for ($i = 5, $n = count($fields); $i < $n; $i++) {
             $field = $fields[$i];
@@ -95,10 +121,16 @@ final class TstInfo
             if ($field->tag() === DerElement::TAG_INTEGER) {
                 $nonce = self::binaryToDecimal(DerElement::magnitude($field->value()));
             }
-            // accuracy, ordering y tsa no se exponen: se aceptan y se ignoran sin romper.
+
+            // `tsa [0] GeneralName`: quién emitió la constancia. Se guarda en `seal.tsa_subject`
+            // para que la evidencia diga de qué TSA es el token sin tener que abrirlo a mano.
+            if ($field->tag() === 0xA0) {
+                $tsaSubject = self::generalNameLabel($field);
+            }
+            // accuracy y ordering se aceptan y se ignoran sin romper.
         }
 
-        return new self($version, $policy, $messageImprint, $serialNumber, $genTime, $extensions, $nonce, $sequence->raw());
+        return new self($version, $policy, $messageImprint, $serialNumber, $genTime, $extensions, $nonce, $tsaSubject, $sequence->raw());
     }
 
     /**
@@ -172,11 +204,146 @@ final class TstInfo
     }
 
     /**
+     * Etiqueta del firmante (TSA) que trae el `tsa [0] GeneralName`, en la forma en que la
+     * imprime openssl (`DirName:/C=MX/O=…/CN=…`, `URI:…`), o null si el token no lo trae.
+     *
+     * Es un metadato de evidencia, no una verificación: que el token diga quién es su TSA no
+     * sustituye a `openssl ts -verify`.
+     */
+    public function tsaSubject(): ?string
+    {
+        return $this->tsaSubject;
+    }
+
+    /**
      * DER del TSTInfo tal como venía encapsulado.
      */
     public function raw(): string
     {
         return $this->raw;
+    }
+
+    /**
+     * Etiqueta legible de un `tsa [0] GeneralName` (RFC 5280 §4.2.1.6).
+     *
+     * El TSTInfo de RFC 3161 viene con etiquetas implícitas, pero un CHOICE no se puede
+     * etiquetar así: en la práctica el campo llega como `[0] { [4] { Name } }`. Se aceptan
+     * las dos formas que se ven en tokens reales: con el `[4]` dentro y con el `Name` directo.
+     * Un GeneralName que no se sabe leer no rompe la lectura del token: devuelve null.
+     */
+    private static function generalNameLabel(DerElement $tsa): ?string
+    {
+        $partes = $tsa->children();
+
+        if (count($partes) !== 1) {
+            return null;
+        }
+
+        $nombre = $partes[0];
+
+        if ($nombre->contextNumber() === 4 || $nombre->tag() === DerElement::TAG_SEQUENCE) {
+            $secuencia = $nombre->tag() === DerElement::TAG_SEQUENCE
+                ? $nombre
+                : (count($nombre->children()) === 1 ? $nombre->children()[0] : null);
+
+            return $secuencia === null ? null : 'DirName:' . self::rdnSequence($secuencia);
+        }
+
+        return match ($nombre->contextNumber()) {
+            0 => 'otherName:0x' . bin2hex($nombre->value()),
+            1 => 'RFC822:' . self::texto($nombre->value()),
+            2 => 'DNS:' . self::texto($nombre->value()),
+            6 => 'URI:' . self::texto($nombre->value()),
+            7 => 'IP:' . self::ipAddress($nombre->value()),
+            8 => 'registeredID:' . self::oidOf($nombre->value()),
+            default => null,
+        };
+    }
+
+    /**
+     * `Name` (RDNSequence) → `/C=MX/O=…/CN=…`, igual que lo imprime openssl en `TSA: DirName:`.
+     */
+    private static function rdnSequence(DerElement $secuencia): string
+    {
+        $texto = '';
+
+        if ($secuencia->tag() !== DerElement::TAG_SEQUENCE) {
+            return $texto;
+        }
+
+        foreach ($secuencia->children() as $rdn) {
+            if ($rdn->tag() !== DerElement::TAG_SET) {
+                continue;
+            }
+
+            foreach ($rdn->children() as $atributo) {
+                $partes = $atributo->children();
+
+                if (count($partes) !== 2 || $partes[0]->tag() !== DerElement::TAG_OID) {
+                    continue;
+                }
+
+                $oid = $partes[0]->asOid();
+                $texto .= '/' . (self::ATRIBUTOS[$oid] ?? $oid) . '=' . self::valorDeNombre($partes[1]);
+            }
+        }
+
+        return $texto;
+    }
+
+    /**
+     * Valor de un AttributeValue. Un texto que no es UTF-8 o que trae controles se devuelve en
+     * hex: es preferible una etiqueta fea a una columna que se corta al pintarse.
+     */
+    private static function valorDeNombre(DerElement $valor): string
+    {
+        $texto = $valor->value();
+
+        // BMPString (UTF-16BE) es el único tipo de esta lista que no es ASCII/UTF-8 de suyo.
+        if ($valor->tag() === 0x1E) {
+            $convertido = \function_exists('iconv') ? @iconv('UTF-16BE', 'UTF-8', $texto) : false;
+
+            if ($convertido === false) {
+                return '0x' . bin2hex($texto);
+            }
+
+            $texto = $convertido;
+        }
+
+        if (preg_match('//u', $texto) !== 1 || preg_match('/[\x00-\x1F\x7F]/', $texto) === 1) {
+            return '0x' . bin2hex($valor->value());
+        }
+
+        // Los dos caracteres que estructuran la etiqueta se escapan, como hace openssl.
+        return str_replace(['\\', '/'], ['\\\\', '\\/'], $texto);
+    }
+
+    /** Texto de un GeneralName de tipo cadena (rfc822Name, dNSName, URI). */
+    private static function texto(string $bytes): string
+    {
+        if (preg_match('//u', $bytes) !== 1 || preg_match('/[\x00-\x1F\x7F]/', $bytes) === 1) {
+            return '0x' . bin2hex($bytes);
+        }
+
+        return $bytes;
+    }
+
+    /** iPAddress [7]: 4 octetos IPv4 o 16 IPv6; otra cosa, en hex. */
+    private static function ipAddress(string $bytes): string
+    {
+        $leida = \strlen($bytes) === 4 || \strlen($bytes) === 16 ? @inet_ntop($bytes) : false;
+
+        return $leida === false ? '0x' . bin2hex($bytes) : $leida;
+    }
+
+    /** registeredID [8]: el contenido de un OBJECT IDENTIFIER sin su etiqueta. */
+    private static function oidOf(string $bytes): string
+    {
+        try {
+            return Oid::decode($bytes);
+        } catch (TimestampException) {
+            return '0x' . bin2hex($bytes);
+        }
     }
 
     /**

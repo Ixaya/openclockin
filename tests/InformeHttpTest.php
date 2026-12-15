@@ -91,6 +91,26 @@ final class InformeHttpTest extends LedgerTestCase
         self::assertSame('no-store', $response->headers['Cache-Control'] ?? '');
     }
 
+    public function testOneWorkerOneDayOneIssueReadsInSingular(): void
+    {
+        // G6: con una sola persona y un solo día, «1 trabajadores · 1 días» y «1 incidencias»
+        // se leen mal en la primera pantalla que ve quien instala.
+        $this->marca('in', '2026-12-01T15:00:00.000000Z', '2026-12-01');
+
+        $pagina = $this->get('/informe?desde=2026-12-01&hasta=2026-12-01', $this->supervisor());
+
+        self::assertSame(200, $pagina->status);
+        self::assertStringContainsString('1 trabajador · 1 día de calendario', $pagina->body);
+        self::assertStringNotContainsString('1 trabajadores', $pagina->body);
+        self::assertStringNotContainsString('1 días', $pagina->body);
+
+        $csv = $this->get('/informe.csv?desde=2026-12-01&hasta=2026-12-01', $this->supervisor());
+
+        self::assertSame(200, $csv->status);
+        self::assertStringContainsString('"1 incidencia"', $csv->body);
+        self::assertStringNotContainsString('1 incidencias', $csv->body);
+    }
+
     public function testTheReportAndTheCsvNeedASession(): void
     {
         foreach (['/informe', '/informe.csv'] as $ruta) {

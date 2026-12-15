@@ -34,6 +34,7 @@ final class EstadoApiTest extends LedgerTestCase
             ->prepare('INSERT INTO worker (code, full_name) VALUES (:code, :name)')
             ->execute([':code' => 'EMP-002', ':name' => 'Segunda Persona de Prueba']);
         $this->database->seedAccount('EMP-002', self::PASSWORD, 'worker');
+        $this->database->seedAdmin('admin@ixaya.test', self::PASSWORD);
     }
 
     public function testTheServerClockAndNoStoreTravelInEveryAnswer(): void
@@ -60,7 +61,7 @@ final class EstadoApiTest extends LedgerTestCase
         $estado = $this->estado();
 
         self::assertSame(
-            ['servidor', 'modo', 'trabajador', 'centro', 'turno', 'ultima', 'acciones', 'formulario', 'confirmacion', 'sellado', 'periodo'],
+            ['servidor', 'modo', 'cuenta', 'trabajador', 'centro', 'turno', 'ultima', 'acciones', 'formulario', 'confirmacion', 'sellado', 'periodo'],
             array_keys($estado),
             'el contrato no se amplía ni se recorta por gusto',
         );
@@ -72,6 +73,7 @@ final class EstadoApiTest extends LedgerTestCase
         self::assertSame('America/Mexico_City', (string) $servidor['zona'], 'sin centro resuelto se usa la zona de reserva');
 
         self::assertSame('web', $estado['modo']);
+        self::assertNull($estado['cuenta'], 'sin sesión no hay cuenta, y eso no es lo mismo que una cuenta que no ficha');
         self::assertNull($estado['trabajador']);
         self::assertNull($estado['turno']);
         self::assertNull($estado['ultima']);
@@ -93,6 +95,24 @@ final class EstadoApiTest extends LedgerTestCase
         self::assertMatchesRegularExpression('/^[0-9a-f]{64}$/', (string) $formulario['csrf']);
         self::assertMatchesRegularExpression('/^[0-9a-f-]{36}$/', (string) $formulario['idem']);
         self::assertSame('/fichar', $formulario['destino']);
+    }
+
+    public function testAnAdministratorSessionSaysItIsAnAccountThatDoesNotFingerprint(): void
+    {
+        // G10: la interfaz confundía «sin sesión» con «cuenta que no ficha» porque el estado
+        // sólo traía `trabajador`. `cuenta` es lo que permite distinguirlas.
+        $estado = $this->estado($this->login('admin@ixaya.test'));
+
+        self::assertSame(['codigo' => 'admin@ixaya.test', 'rol' => 'admin'], $estado['cuenta']);
+        self::assertNull($estado['trabajador'], 'una cuenta de administración no tiene persona a la que apuntar marcas');
+    }
+
+    public function testAWorkerStateCarriesTheirOwnAccountAndRole(): void
+    {
+        $estado = $this->estado($this->login('EMP-001'));
+
+        self::assertSame(['codigo' => 'EMP-001', 'rol' => 'worker'], $estado['cuenta']);
+        self::assertSame(['id' => 'EMP-001', 'nombre' => 'Trabajadora de Prueba'], $estado['trabajador']);
     }
 
     public function testAnIdentifiedWorkerGetsTheirTurnLastMarkAndPeriod(): void

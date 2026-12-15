@@ -68,6 +68,11 @@ export interface EstadoTurno {
 export interface EstadoApi {
   servidor: { ahoraUtc: string; zona: string; dia: string }
   modo: Origen
+  /**
+   * La cuenta de la sesión, o `null` si no hay sesión. Una cuenta con `rol` y sin
+   * `trabajador` es una cuenta que no ficha (administración), no una sesión caída.
+   */
+  cuenta?: { codigo: string; rol: string } | null
   trabajador: { id: string; nombre: string } | null
   centro: { id: string; nombre: string; token: string } | null
   turno: EstadoTurno | null

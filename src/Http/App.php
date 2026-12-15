@@ -269,13 +269,20 @@ final class App
             return Response::redirect('/entrar?motivo=sesion');
         }
 
-        try {
-            $punches = (new PunchReader($this->pdo))->recent($actor, $request->query('worker_code'), 200);
-        } catch (InvalidArgumentException $e) {
-            return Response::html(Views::message('Sin marcas que mostrar', $e->getMessage()), 400);
-        }
+        $pedido = trim($request->query('worker_code'));
+        $code = $pedido !== '' ? $pedido : (string) ($actor->workerCode ?? '');
 
-        $code = $request->query('worker_code') !== '' ? $request->query('worker_code') : (string) $actor->workerCode;
+        // Una cuenta de administración no está enlazada a una persona que fiche: sin código
+        // pedido no hay marcas que listar, y eso no es un error. La página pide de quién,
+        // igual que `/corregir-marca`; devolver 400 aquí rompía el enlace «Marcas» del menú.
+        $punches = [];
+        if ($code !== '') {
+            try {
+                $punches = (new PunchReader($this->pdo))->recent($actor, $code, 200);
+            } catch (InvalidArgumentException $e) {
+                return Response::html(Views::message('Sin marcas que mostrar', $e->getMessage()), 400);
+            }
+        }
 
         return Response::html(Views::punches(
             $actor,

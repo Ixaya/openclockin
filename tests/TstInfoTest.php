@@ -125,6 +125,45 @@ final class TstInfoTest extends TestCase
         ));
     }
 
+    public function testTheTsaOfTheTokenIsExposedLikeOpensslPrintsIt(): void
+    {
+        // G9: `seal.tsa_subject` se quedaba NULL aunque el token trae el DirName del firmante.
+        $tstInfo = TstInfo::fromDer($this->buildTstInfo("\x2A", $this->tsaDirectoryName()));
+
+        self::assertSame(
+            'DirName:/C=MX/O=Ixaya Test Fixture/CN=OpenClockIn Local Test TSA',
+            $tstInfo->tsaSubject(),
+            'mismo texto que `openssl ts -reply -text` pone tras «TSA:»',
+        );
+    }
+
+    public function testATokenWithoutTsaFieldHasNoSubject(): void
+    {
+        self::assertNull(TstInfo::fromDer($this->buildTstInfo("\x2A"))->tsaSubject());
+    }
+
+    public function testAGeneralNameThatIsNotADirectoryNameIsAlsoReadable(): void
+    {
+        $tstInfo = TstInfo::fromDer($this->buildTstInfo(
+            "\x2A",
+            DerWriter::tlv(0xA0, DerWriter::tlv(0x86, 'https://psc.example/tst')),
+        ));
+
+        self::assertSame('URI:https://psc.example/tst', $tstInfo->tsaSubject());
+    }
+
+    public function testTheRealFixtureTokenYieldsItsTsa(): void
+    {
+        // Un token de verdad, generado con `openssl ts -reply` y versionado en el repo: si el
+        // parseo se rompe con un DER real, se ve aquí y no en la evidencia de un cliente.
+        $token = (string) file_get_contents(dirname(__DIR__) . '/fixtures/local-tsa/punch.token.der');
+
+        self::assertSame(
+            'DirName:/C=MX/O=Ixaya Test Fixture/CN=OpenClockIn Local Test TSA',
+            TstInfo::fromTimestampToken($token)->tsaSubject(),
+        );
+    }
+
     private function buildTstInfo(string $serialBytes, string $trailing = '', string $genTime = '20261213074626Z'): string
     {
         return DerWriter::sequence(
@@ -135,6 +174,20 @@ final class TstInfoTest extends TestCase
             . DerWriter::tlv(DerElement::TAG_GENERALIZED_TIME, $genTime)
             . $trailing,
         );
+    }
+
+    /** `tsa [0] { [4] { Name } }`, como lo escribe openssl en tokens reales. */
+    private function tsaDirectoryName(): string
+    {
+        $nombre = DerWriter::sequence(
+            DerWriter::set(DerWriter::sequence(DerWriter::oid('2.5.4.6') . DerWriter::tlv(0x13, 'MX'))),
+            DerWriter::set(DerWriter::sequence(DerWriter::oid('2.5.4.10') . DerWriter::tlv(0x0C, 'Ixaya Test Fixture'))),
+            DerWriter::set(DerWriter::sequence(
+                DerWriter::oid('2.5.4.3') . DerWriter::tlv(0x0C, 'OpenClockIn Local Test TSA'),
+            )),
+        );
+
+        return DerWriter::tlv(0xA0, DerWriter::tlv(0xA4, $nombre));
     }
 
     private function imprint(): string

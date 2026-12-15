@@ -24,8 +24,15 @@ const ESTADO_MINIMO = {
   ultima: null
 }
 
-test('un estado con las once claves del contrato se acepta', () => {
+test('un estado con las claves del contrato se acepta', () => {
   assert.equal(motivoDeForma(ESTADO_MINIMO), null)
+})
+
+test('cuenta viaja cuando hay sesión y es opcional para un API anterior', () => {
+  // G10: la interfaz necesita saber si hay sesión para no confundir «no hay sesión» con
+  // «esta cuenta no ficha». Un API que aún no manda `cuenta` no se rechaza por eso.
+  assert.equal(motivoDeForma({ ...ESTADO_MINIMO, cuenta: null }), null)
+  assert.equal(motivoDeForma({ ...ESTADO_MINIMO, cuenta: { codigo: 'admin', rol: 'admin' } }), null)
 })
 
 test('si falta una clave del contrato se dice cuál, en vez de pintar un hueco', () => {

@@ -45,6 +45,8 @@ interface Accion {
 interface Estado {
   servidor: { ahoraUtc: string; zona: string; dia: string }
   modo: Origen
+  /** La cuenta de la sesión, o `null` si no hay sesión. Con `rol` y sin `trabajador`, es una cuenta que no ficha. */
+  cuenta: { codigo: string; rol: 'worker' | 'supervisor' | 'admin' } | null
   trabajador: { id: string; nombre: string } | null
   centro: { id: string; nombre: string; token: string } | null
   turno: { inicioUtc: string; trabajadoSeg: number; enComida: boolean; enPausa: boolean } | null
@@ -72,6 +74,10 @@ esa marca (sólo si es del trabajador identificado). `centro` resuelve el termin
   token CSRF antes de saber quién es.
 - `formulario.destino` es el `action` del `<form>`: `/fichar` en web,
   `/t/<token>/fichar` en terminal.
+- `cuenta` dice de quién es la sesión (`null` sin sesión). Es lo que distingue «no hay
+  sesión» —a entrar— de «esta cuenta no ficha», que es el caso de administración: una cuenta
+  con sesión viva y sin persona a la que apuntar marcas. `trabajador` sólo dice si hay
+  persona, así que por sí solo no alcanza para elegir entre las dos.
 
 ### `POST /fichar` y `POST /t/<centro>/fichar`
 

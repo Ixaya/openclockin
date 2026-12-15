@@ -25,7 +25,17 @@ const problema = computed<ProblemaApi | null>(() =>
   resultado.value && 'error' in resultado.value ? resultado.value.error : null
 )
 
-if (estado.value && !estado.value.trabajador) {
+// Dos cosas distintas que la pantalla confundía: **no hay sesión** (a entrar) y **hay sesión
+// de una cuenta que no ficha** —la de administración—, que merece su propio aviso y no un
+// «tu sesión terminó» con la sesión viva. `cuenta` ausente es un API de una versión anterior:
+// se mantiene el comportamiento de siempre.
+const cuenta = computed(() => estado.value?.cuenta ?? null)
+const cuentaConocida = computed(() => estado.value !== null && estado.value.cuenta !== undefined)
+const sinPersona = computed(
+  () => cuentaConocida.value && cuenta.value !== null && !estado.value?.trabajador
+)
+
+if (estado.value && !estado.value.trabajador && !sinPersona.value) {
   await navigateTo('/entrar?motivo=sesion', { redirectCode: 302 })
 }
 
@@ -159,6 +169,26 @@ useHead({
         <NuxtLink to="/mis-marcas">Ver mis marcas del periodo</NuxtLink>.
       </p>
     </template>
+  </main>
+
+  <main v-else-if="estado && sinPersona" id="principal" tabindex="-1" class="pantalla">
+    <section class="tarjeta">
+      <h1>Esta cuenta no ficha</h1>
+      <p class="nota">
+        <strong>{{ cuenta?.codigo }}</strong> es una cuenta de administración: no está enlazada a
+        una persona, así que no hay marcas que apuntarle. La sesión sigue abierta.
+      </p>
+      <ul class="confirmacion__pasos">
+        <li><a href="/marcas">Consultar las marcas de un trabajador</a></li>
+        <li><a href="/panel">Volver al panel</a></li>
+        <li>
+          <form method="post" action="/salir">
+            <input type="hidden" name="_csrf" :value="estado.formulario?.csrf ?? ''" />
+            <button type="submit">Cerrar sesión</button>
+          </form>
+        </li>
+      </ul>
+    </section>
   </main>
 
   <ProblemaApi v-else-if="problema" :problema="problema" />

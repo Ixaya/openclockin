@@ -199,8 +199,9 @@ final class Views
                 . '<button type="submit">Consultar</button></p></form>';
         }
 
-        $content .= '<p class="nota">' . self::e($workerCode) . '</p>'
-            . self::tablaMarcas($punches)
+        $content .= ($workerCode === ''
+            ? '<p class="nota">Escribe el código del trabajador y pulsa «Consultar» para ver sus marcas.</p>'
+            : '<p class="nota">' . self::e($workerCode) . '</p>' . self::tablaMarcas($punches))
             . '</section>';
 
         return self::layout('Marcas', $content, $actor, $csrf);
@@ -482,12 +483,15 @@ final class Views
                     . '</tr>';
             }
 
+            $totalTrabajadores = (int) ($totales['trabajadores'] ?? 0);
+            $totalDias = (int) ($totales['dias'] ?? 0);
+
             $content .= '<h2>Resumen del periodo</h2>'
                 . '<table><thead><tr><th>Trabajador</th><th>Nombre</th><th>Centro</th>'
                 . '<th>Días con marca</th><th>Días sin marca</th><th>Incidencias</th>'
                 . '<th>Tiempo trabajado</th><th>Horas</th></tr></thead><tbody>' . $filas . '</tbody></table>'
-                . '<p class="nota">' . self::e((string) ($totales['trabajadores'] ?? 0)) . ' trabajadores · '
-                . self::e((string) ($totales['dias'] ?? 0)) . ' días de calendario · '
+                . '<p class="nota">' . $totalTrabajadores . ($totalTrabajadores === 1 ? ' trabajador · ' : ' trabajadores · ')
+                . $totalDias . ($totalDias === 1 ? ' día de calendario · ' : ' días de calendario · ')
                 . self::e(Informe::hhmm((int) ($totales['segundos'] ?? 0))) . ' de tiempo trabajado en total.</p>';
 
             $content .= '<h2>Día a día</h2>';
@@ -637,7 +641,7 @@ final class Views
         $url = trim((string) getenv('OPENCLOCKIN_SOURCE_URL'));
 
         if ($url === '') {
-            $url = 'https://pm.ixaya.com/plugins/git/ixaya/openclockin';
+            $url = 'https://github.com/Ixaya/openclockin';
         }
 
         return '<footer class="pie">'

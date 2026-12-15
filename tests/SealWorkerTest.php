@@ -70,6 +70,23 @@ final class SealWorkerTest extends LedgerTestCase
             self::assertContains($seal['hash'], $hashes);
         }
 
+        // G9: la columna tsa_subject se llena desde el `tsa [0] GeneralName` del TSTInfo, no se
+        // queda NULL aunque el token diga quién firmó.
+        $sujetos = $pdo->query('SELECT DISTINCT tsa_subject FROM seal')->fetchAll(\PDO::FETCH_COLUMN);
+        self::assertCount(1, $sujetos, 'las 20 constancias son de la misma TSA');
+        self::assertSame(
+            'DirName:/C=MX/O=Ixaya Local Test TSA/CN=OpenClockIn Local Test TSA',
+            $sujetos[0],
+            'la etiqueta del firmante sale del token, con el mismo texto que imprime openssl',
+        );
+
+        // Y viaja en el recibo: la columna no se queda dentro de la base.
+        $uidSellado = (string) $pdo->query('SELECT punch_uid FROM seal ORDER BY gen_time LIMIT 1')->fetchColumn();
+        $bundle = (new Ledger($pdo))->issueEvidenceBundle($uidSellado);
+        /** @var array{seal: array{tsa_subject: string|null}} $documento */
+        $documento = json_decode($bundle['canonical'], true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame($sujetos[0], $documento['seal']['tsa_subject'], 'el recibo publica la etiqueta del firmante');
+
         $verify = $this->runCommand(
             ['bin/verify-chain'],
             ['OPENCLOCKIN_TSA_CAFILE' => LocalTsa::caFile()],

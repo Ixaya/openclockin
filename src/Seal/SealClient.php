@@ -172,6 +172,7 @@ final class SealClient
             policyOid: $tstInfo->policy(),
             serialNumber: $tstInfo->serialNumber(),
             genTime: $tstInfo->genTime(),
+            tsaSubject: $tstInfo->tsaSubject(),
         );
 
         return SealOutcome::sealed($seal);

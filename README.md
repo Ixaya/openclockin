@@ -82,10 +82,22 @@ Requirements: Docker with Compose v2. Nothing else — PHP, Node and PostgreSQL 
 images.
 
 ```sh
-git clone <this repo> openclockin && cd openclockin
+git clone --branch v1 <this repo> openclockin && cd openclockin
 cp .env.example .env && chmod 0600 .env    # change the marked secrets
 docker compose up -d                       # builds and starts
 docker compose ps                          # wait until everything is (healthy)
+```
+
+The Compose project name is **not fixed in `docker-compose.yml`**: it comes from the
+directory you clone into (here, `openclockin`), so its containers, network and data volume
+are named after it (`openclockin_db-data`). That is deliberate: a second installation on the
+same host must not adopt the first one's project and recreate its containers. To coexist
+with an installation already named `openclockin`, clone into another directory or pick the
+name yourself — and use the same `-p` in every command:
+
+```sh
+git clone --branch v1 <this repo> openclockin-2 && cd openclockin-2
+docker compose -p openclockin-2 up -d      # volume: openclockin-2_db-data
 ```
 
 What you get, and where:
@@ -190,7 +202,12 @@ to publish their changes.
 source of the version being served (footer, every screen), and it is configurable —
 `OPENCLOCKIN_SOURCE_URL` for the PHP screens, `NUXT_PUBLIC_SOURCE_URL` for the Nuxt one. If
 you modified OpenClockIn, point both at **your** copy with your changes: that is what the
-licence asks of you, and the default value only points at the original repository.
+licence asks of you.
+
+The shipped default is `https://github.com/Ixaya/openclockin`, the public repository of this
+package: it answers without an account, so the link really delivers the source. A URL that
+lands on a login screen, a private tracker or a 404 does not satisfy §13 — check with
+`curl -L` that what you configure returns the code.
 
 ## Name
 
