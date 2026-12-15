@@ -30,7 +30,7 @@ así que `composer install` puede exigir `--ignore-platform-req=ext-pdo_pgsql`.
 
 | Método | Ruta | Quién | Qué hace |
 |---|---|---|---|
-| `GET` | `/salud` | público | `{ok, ahora_utc, php}`. Sin sesión y sin tocar la base más que para la hora. |
+| `GET` | `/salud` | público | `{ok, migraciones, trabajadores}`. Sin sesión, `no-store`, y **200 sólo si** la base contesta, las migraciones están al día y la semilla del demo está puesta; si no, `503` con `{ok:false, motivo}` (`base` · `migraciones` · `semilla`). Es el healthcheck del contenedor y la verificación del reinicio diario (ver `docs/DEMO.md`). |
 | `GET` | `/entrar` | público | Formulario de entrada (`_csrf`, `codigo`, `contrasena`). |
 | `POST` | `/entrar` | público | Verifica contraseña. `303` → `/panel`, o `303` → `/entrar?error=<motivo>`. |
 | `POST` | `/salir` | sesión | Exige `_csrf`. Borra la sesión y la cookie. `303` → `/entrar`. |
