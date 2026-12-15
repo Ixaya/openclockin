@@ -5,6 +5,12 @@
  */
 const ruta = useRoute()
 const esTerminal = computed(() => ruta.path.startsWith('/t/'))
+
+/**
+ * AGPL §13: el servicio en red tiene que ofrecer el código que corre. La URL la pone quien
+ * instala (`NUXT_PUBLIC_SOURCE_URL`); si no la pone, apunta al repositorio de origen.
+ */
+const { sourceUrl } = useRuntimeConfig().public
 </script>
 
 <template>
@@ -33,6 +39,10 @@ const esTerminal = computed(() => ruta.path.startsWith('/t/'))
         <p>
           OpenClockIn · AGPL-3.0 · Software libre de Ixaya · Sin un PSC contratado no se emite
           constancia de tiempo.
+        </p>
+        <p class="pie__fuente">
+          <a :href="sourceUrl" rel="noopener noreferrer">Código fuente de esta versión</a>
+          <span class="pie__nota">(AGPL-3.0 §13: puedes pedirlo y modificarlo)</span>
         </p>
       </div>
     </footer>

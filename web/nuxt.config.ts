@@ -11,6 +11,15 @@ export default defineNuxtConfig({
 
   css: ['~/assets/css/tokens.css', '~/assets/css/app.css'],
 
+  // AGPL §13: quien usa este servicio por red tiene que poder pedir el código que corre.
+  // La URL se lee del entorno (`NUXT_PUBLIC_SOURCE_URL`) y no se cuece en el build: quien
+  // instala apunta a su propia copia, con sus cambios, sin recompilar la interfaz.
+  runtimeConfig: {
+    public: {
+      sourceUrl: 'https://pm.ixaya.com/plugins/git/ixaya/openclockin'
+    }
+  },
+
   // La dirección del API de fichaje (PHP) se lee en el servidor de `OPENCLOCKIN_API_PHP`:
   // sin ella la interfaz no inventa un estado, dice que no puede leer el del servidor.
 

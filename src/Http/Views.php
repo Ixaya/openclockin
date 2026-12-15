@@ -620,7 +620,32 @@ final class Views
             . '<title>' . self::e($title) . ' · OpenClockIn</title>'
             . '<style>' . self::css() . '</style>'
             . '</head><body><header>' . $nav . '</header>'
-            . '<main id="principal" tabindex="-1">' . $content . '</main></body></html>';
+            . '<main id="principal" tabindex="-1">' . $content . '</main>'
+            . self::pie() . '</body></html>';
+    }
+
+    /**
+     * Pie de página con el enlace al código fuente.
+     *
+     * AGPL §13: quien usa el programa por red tiene derecho a pedir su código. El enlace va
+     * en todas las pantallas que sirve PHP, no sólo en una, porque la obligación es del
+     * servicio, no de una ruta. La URL la pone quien instala (`OPENCLOCKIN_SOURCE_URL`): si
+     * modificó el programa, tiene que apuntar a su copia.
+     */
+    private static function pie(): string
+    {
+        $url = trim((string) getenv('OPENCLOCKIN_SOURCE_URL'));
+
+        if ($url === '') {
+            $url = 'https://pm.ixaya.com/plugins/git/ixaya/openclockin';
+        }
+
+        return '<footer class="pie">'
+            . '<p>OpenClockIn · AGPL-3.0 · Software libre de Ixaya · Sin un PSC contratado no se emite '
+            . 'constancia de tiempo.</p>'
+            . '<p><a href="' . self::e($url) . '" rel="noopener noreferrer">Código fuente de esta versión</a>'
+            . ' <span class="nota">(AGPL-3.0 §13: puedes pedirlo y modificarlo)</span></p>'
+            . '</footer>';
     }
 
     private static function css(): string
@@ -638,7 +663,9 @@ final class Views
             . 'td form{display:inline-block;margin:0 .4rem .2rem 0}'
             . '.nota{color:#4a4a4a;font-size:.9rem}'
             . '.aviso{background:#fdf3d7;border-left:4px solid #b8860b;padding:.6rem .8rem}'
-            . '.corta{max-width:28rem}.oculto{position:absolute;left:-9999px}';
+            . '.corta{max-width:28rem}.oculto{position:absolute;left:-9999px}'
+            . 'footer.pie{border-top:1px solid #d8d8d8;margin-top:1.5rem;padding:.8rem 1rem;color:#4a4a4a;font-size:.85rem}'
+            . 'footer.pie p{margin:0 0 .3rem 0}footer.pie a{color:#0f2b46}';
     }
 
     private static function e(string $value): string
