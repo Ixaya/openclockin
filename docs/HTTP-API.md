@@ -1,9 +1,10 @@
-# Capa HTTP de la v1 (piezas 1, 2 y 3)
+# Capa HTTP de la v1 (piezas 1, 2, 3 y 7)
 
 Lo que hoy sirve PHP: sesión, entrada y salida, alta de personas y centros, el fichaje
-(`POST /fichar`, que escribe en el libro por `Ledger::appendPunch()`) y el estado que pinta
-la pantalla (`GET /api/estado`). El terminal por PIN, el sellado y los informes son de otras
-piezas; esta capa deja el sitio donde encajan.
+(`POST /fichar`, que escribe en el libro por `Ledger::appendPunch()`), el estado que pinta
+la pantalla (`GET /api/estado`) y el informe de horas del periodo con su CSV
+(`GET /informe`, `GET /informe.csv`). El terminal por PIN, el sellado y la corrección de
+marcas son de otras piezas; esta capa deja el sitio donde encajan.
 
 ## Cómo se sirve
 
@@ -39,6 +40,8 @@ así que `composer install` puede exigir `--ignore-platform-req=ext-pdo_pgsql`.
 | `GET` | `/api/estado` | público (identidad si hay sesión) | Todo lo que pinta una pantalla, con el contrato de `web/docs/API-CONTRACT.md`. Admite `?marca=<id>` y `?centro=<code>`. |
 | `GET` | `/panel` | sesión | Resumen por rol y, si la cuenta tiene persona enlazada, sus últimas 10 marcas. |
 | `GET` | `/marcas` | sesión | Marcas. `?worker_code=` sólo para supervisor y administrador. |
+| `GET` | `/informe` | sesión | Informe de horas e incidencias del periodo. `?desde=&hasta=` o `?periodo=semana\|quincena\|mes`; `?centro=` y `?trabajador=` acotan. |
+| `GET` | `/informe.csv` | sesión | El mismo informe en CSV. Mismos parámetros; la fila de totales va después de cada trabajador. |
 | `GET` | `/admin/trabajadores` | admin | Lista y formulario de alta. |
 | `POST` | `/admin/trabajadores` | admin | Alta de persona + cuenta (`codigo`, `nombre`, `acceso`, `rol`, `contrasena`, `pin`). |
 | `POST` | `/admin/trabajadores/<code>/desactivar` | admin | `active = false`. No borra nada. |
@@ -168,8 +171,68 @@ sobre `worker`/`site`, que son datos maestros, no evidencia.
   marca queda `en_cola`. El refrendo (A.4.2.f) y el reintento son de esa pieza.
 - Corrección de marcas (`supersedes` + `punch_correction`): `Ledger::correctPunch()` existe y
   `GET /api/estado` ya devuelve `autor`, `motivo` y `corrigeA` en el periodo; falta la ruta.
-- Informes por periodo: `GET /api/estado` sirve las 40 marcas más recientes de una persona;
-  filtrar por fechas, centro y departamento, y exportar CSV, es de otra pieza.
+
+## Informe de horas (`GET /informe` y `GET /informe.csv`)
+
+Lo que el patrón mira cada quincena: cuánto trabajó cada persona en un periodo, y qué días
+tienen algo raro. Nada más: **no** clasifica horas extra (ni dobles ni triples, ni compara con
+la LFT) y no calcula nómina. El informe muestra tiempo trabajado e incidencias.
+
+### Periodo
+
+- `?desde=AAAA-MM-DD&hasta=AAAA-MM-DD`: rango libre, inclusivo, sobre el **día de trabajo** de
+  cada marca (`shift_date`), no sobre el instante. Una marca de las 23:30 del día 15 es del 15.
+- `?periodo=semana|quincena|mes`: preset, y entonces las fechas sueltas se ignoran. `semana` es
+  de lunes a domingo; `quincena`, del 1 al 15 o del 16 al último del mes (el ciclo de nómina
+  mexicano); `mes`, el mes completo. Sin nada de esto se informa de la **quincena en curso**.
+- El "hoy" del preset lo da PostgreSQL en la zona del centro filtrado (`site.timezone`) o, sin
+  filtro, en `OPENCLOCKIN_TIMEZONE`. El rango resuelto siempre viaja escrito en la pantalla y en
+  el `desde`/`hasta` del CSV: lo que se ve es lo que se consultó.
+- Máximo **366 días** por informe; más que eso contesta `400`.
+
+### Filtros y alcance
+
+`?centro=<code>` y `?trabajador=<worker_code>`. Un `worker` sólo ve sus horas: pedir otro
+código es `403`, y sin filtro se informa de sí mismo. `supervisor` y `admin` ven a cualquiera.
+
+### Cómo se cuenta (y por qué es contrastable a mano)
+
+1. Se leen las marcas **vigentes**: una corregida no cuenta, cuenta la que la sustituye (la que
+   lleva `supersedes_uid`). Es el estado que deriva `punch_status`; la condición se escribe
+   sobre `punch` + `punch_correction` porque el rol de la aplicación tiene `SELECT` sobre las
+   tablas y no sobre la vista (`docs/EVIDENCE.md` §6).
+2. Aritmética entera en **microsegundos UTC**, sin el reloj del proceso y sin fechas de PHP:
+   las mismas marcas dan el mismo número.
+3. Sólo `in` abre un tramo y sólo `out` lo cierra. `meal_start`/`break_start` lo pausan y
+   `meal_end`/`break_end` lo reanudan; el tiempo en pausa no cuenta.
+4. Un tramo que queda **abierto** al final del día no suma nada y sale como `jornada_incompleta`:
+   el producto no sabe cuándo se fue nadie y suponerlo sería inventar horas.
+5. Una marca que cierra o reanuda algo que no está abierto tampoco suma: sale como
+   `marca_faltante`. No se rellena el hueco.
+6. Un día del periodo sin ninguna marca vigente sale como `dia_sin_marca`. La v1 no conoce el
+   calendario laboral de la empresa, así que los descansos semanales también aparecen.
+7. Entran en el informe los trabajadores con alguna marca vigente en el periodo y, si se pidió
+   `?trabajador=`, ése aunque no tenga ninguna.
+
+Se publica en tres unidades para que nadie tenga que deshacer un redondeo: **segundos** enteros
+(truncados, nunca al alza), `HH:MM` truncado a minutos y **horas con dos decimales**
+(media al alza). Las horas del día y la entrada/salida se leen en la zona del centro; la
+aritmética es UTC.
+
+### Formato del CSV (declarado)
+
+- **UTF-8 con BOM**, fin de línea **CRLF**, separador **`;`**, decimales con **coma** y comillas
+  dobles sólo cuando el campo las necesita. Se separa con `;` para que la coma pueda ser el
+  decimal y Excel en español abra las columnas sin asistente.
+- Cabeceras en español, en este orden:
+  `tipo_fila;codigo_trabajador;nombre;centro;dia;entrada;salida;comida_minutos;pausa_minutos;trabajado_hhmm;horas;incidencias`.
+- `tipo_fila` es `dia` (una fila por trabajador y día del periodo, incluidas las incidencias) o
+  `total` (una por trabajador, con `dia` vacío y el total del periodo). `horas` es la columna que
+  se suma en la hoja de cálculo.
+- `incidencias` de una fila lleva una o varias, separadas por ` | `, con su etiqueta
+  (`jornada incompleta`, `marca faltante`, `día sin marca`) y el detalle.
+- Cabeceras HTTP: `Content-Type: text/csv; charset=UTF-8; header=present` y
+  `Content-Disposition: attachment; filename="informe-<desde>_<hasta>.csv"`.
 
 ## Lo que esta pieza **no** decide
 
