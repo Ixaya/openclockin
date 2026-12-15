@@ -1,0 +1,280 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenClockIn\Http;
+
+use OpenClockIn\Actor;
+
+/**
+ * HTML que sirve PHP, sin motor de plantillas: seis pantallas y un layout.
+ *
+ * Todo lo que viene de la base se escapa con `e()`; no hay una sola interpolación cruda.
+ * Y los textos sólo dicen hechos comprobables: «con constancia de tiempo» o «en cola de
+ * sellado», nunca que algo esté «sellado» si no hay token, ni afirmaciones de cumplimiento
+ * normativo (esas las redacta `compliance`).
+ */
+final class Views
+{
+    /** Traducción de los códigos que viajan en `?error=`. */
+    private const MENSAJES = [
+        'csrf' => 'El formulario caducó antes de enviarse. Vuelve a intentarlo.',
+        'credenciales' => 'El código de acceso o la contraseña no coinciden.',
+        'bloqueo' => 'Demasiados intentos fallidos: la cuenta está bloqueada unos minutos.',
+        'inactiva' => 'La cuenta no está activa. Pide a un administrador que la reactive.',
+        'sesion' => 'Tu sesión terminó. Vuelve a entrar.',
+        'datos' => 'Revisa los datos: hay un campo que no es válido.',
+        'existe' => 'Ese código ya está dado de alta.',
+        'alta' => 'Alta hecha.',
+        'cambio' => 'Contraseña restablecida. Las sesiones abiertas de esa cuenta se cerraron.',
+    ];
+
+    private const TIPOS = [
+        'in' => 'entrada',
+        'out' => 'salida',
+        'meal_start' => 'inicio de comida',
+        'meal_end' => 'fin de comida',
+        'break_start' => 'inicio de pausa',
+        'break_end' => 'fin de pausa',
+    ];
+
+    public static function login(string $csrf, string $error = '', string $motivo = ''): string
+    {
+        $aviso = self::aviso($error, $motivo);
+
+        $content = '<section class="corta"><h1>Entrar</h1>'
+            . $aviso
+            . '<form method="post" action="/entrar">'
+            . self::csrf($csrf)
+            . '<p><label for="codigo">Código de acceso</label>'
+            . '<input id="codigo" name="codigo" autocomplete="username" required autofocus></p>'
+            . '<p><label for="contrasena">Contraseña</label>'
+            . '<input id="contrasena" name="contrasena" type="password" autocomplete="current-password" required></p>'
+            . '<button type="submit">Entrar</button>'
+            . '</form>'
+            . '<p class="nota">La v1 no manda correo: si olvidaste tu contraseña, pide a un administrador '
+            . 'que la restablezca. Las personas que fichan en el terminal del centro no necesitan entrar aquí.</p>'
+            . '</section>';
+
+        return self::layout('Entrar', $content, null, $csrf);
+    }
+
+    /** @param list<array{uid: string, worker_code: string, kind: string, occurred_at: string, origin: string, sealed: bool}> $punches */
+    public static function panel(Actor $actor, array $punches, string $csrf): string
+    {
+        $content = '<section><h1>Hola, ' . self::e($actor->code) . '</h1>'
+            . '<p class="nota">Rol: <strong>' . self::e($actor->role->value) . '</strong>'
+            . ($actor->workerCode === null ? '' : ' · Fichas como <strong>' . self::e($actor->workerCode) . '</strong>')
+            . '</p>';
+
+        if ($actor->canAdminister()) {
+            $content .= '<h2>Administración</h2><ul>'
+                . '<li><a href="/admin/trabajadores">Personas</a> — alta, desactivación y contraseñas.</li>'
+                . '<li><a href="/admin/centros">Centros de trabajo</a> — alta y desactivación.</li>'
+                . '</ul>';
+        }
+
+        if ($actor->workerCode === null) {
+            $content .= '<p class="nota">Esta cuenta no está enlazada a una persona que fiche, así que no tiene marcas propias. '
+                . '<a href="/marcas">Consulta las marcas de un trabajador</a>.</p>';
+        } else {
+            $content .= '<h2>Tus últimas marcas</h2>'
+                . self::tablaMarcas($punches)
+                . '<p><a href="/marcas">Ver todas tus marcas</a></p>';
+        }
+
+        return self::layout('Panel', $content . '</section>', $actor, $csrf);
+    }
+
+    /** @param list<array{uid: string, worker_code: string, kind: string, occurred_at: string, origin: string, sealed: bool}> $punches */
+    public static function punches(Actor $actor, array $punches, string $workerCode, string $error = '', string $motivo = ''): string
+    {
+        $content = '<section><h1>Marcas</h1>' . self::aviso($error, $motivo);
+
+        if ($actor->canAdminister() || $actor->role->mayReadOthersPunches()) {
+            $content .= '<form method="get" action="/marcas">'
+                . '<p><label for="worker_code">Código del trabajador</label>'
+                . '<input id="worker_code" name="worker_code" value="' . self::e($workerCode) . '"> '
+                . '<button type="submit">Consultar</button></p></form>';
+        }
+
+        $content .= '<p class="nota">' . self::e($workerCode) . '</p>'
+            . self::tablaMarcas($punches)
+            . '</section>';
+
+        return self::layout('Marcas', $content, $actor, '');
+    }
+
+    /** @param list<array{code: string, full_name: string, active: bool, role: string|null, login: string|null, has_pin: bool}> $workers */
+    public static function workers(Actor $actor, array $workers, string $csrf, string $error = '', string $motivo = ''): string
+    {
+        $rows = '';
+        foreach ($workers as $worker) {
+            $rows .= '<tr>'
+                . '<td>' . self::e($worker['code']) . '</td>'
+                . '<td>' . self::e($worker['full_name']) . '</td>'
+                . '<td>' . self::e($worker['login'] ?? '—') . '</td>'
+                . '<td>' . self::e($worker['role'] ?? '—') . '</td>'
+                . '<td>' . ($worker['active'] ? 'activa' : 'desactivada') . '</td>'
+                . '<td>' . ($worker['has_pin'] ? 'con PIN' : 'sin PIN') . '</td>'
+                . '<td><form method="post" action="/admin/trabajadores/' . self::e(rawurlencode($worker['code']))
+                . ($worker['active'] ? '/desactivar' : '/activar') . '">' . self::csrf($csrf)
+                . '<button type="submit">' . ($worker['active'] ? 'Desactivar' : 'Reactivar') . '</button></form>'
+                . '<form method="post" action="/admin/trabajadores/' . self::e(rawurlencode($worker['code'])) . '/clave">'
+                . self::csrf($csrf)
+                . '<label class="oculto" for="clave-' . self::e($worker['code']) . '">Nueva contraseña</label>'
+                . '<input id="clave-' . self::e($worker['code']) . '" name="contrasena" type="password" placeholder="nueva contraseña">'
+                . '<button type="submit">Restablecer</button></form></td>'
+                . '</tr>';
+        }
+
+        $content = '<section><h1>Personas</h1>' . self::aviso($error, $motivo)
+            . '<table><thead><tr><th>Código</th><th>Nombre</th><th>Acceso</th><th>Rol</th><th>Cuenta</th><th>Terminal</th><th></th></tr></thead>'
+            . '<tbody>' . $rows . '</tbody></table>'
+            . '<h2>Alta</h2>'
+            . '<form method="post" action="/admin/trabajadores">' . self::csrf($csrf)
+            . '<p><label for="alta-codigo">Código del trabajador</label>'
+            . '<input id="alta-codigo" name="codigo" required placeholder="EMP-001"></p>'
+            . '<p><label for="alta-nombre">Nombre completo</label>'
+            . '<input id="alta-nombre" name="nombre" required></p>'
+            . '<p><label for="alta-acceso">Código de acceso (vacío = el mismo)</label>'
+            . '<input id="alta-acceso" name="acceso" autocomplete="off"></p>'
+            . '<p><label for="alta-rol">Rol</label><select id="alta-rol" name="rol">'
+            . '<option value="worker">trabajador</option><option value="supervisor">supervisor</option>'
+            . '<option value="admin">administrador</option></select></p>'
+            . '<p><label for="alta-clave">Contraseña inicial</label>'
+            . '<input id="alta-clave" name="contrasena" type="password" autocomplete="new-password" required></p>'
+            . '<p><label for="alta-pin">PIN del terminal (4 dígitos, opcional)</label>'
+            . '<input id="alta-pin" name="pin" inputmode="numeric" pattern="[0-9]{4}" autocomplete="off"></p>'
+            . '<button type="submit">Dar de alta</button></form>'
+            . '<p class="nota">Sin correo saliente: la contraseña la asigna y la restablece quien administra.</p>'
+            . '</section>';
+
+        return self::layout('Personas', $content, $actor, $csrf);
+    }
+
+    /** @param list<array{code: string, name: string, timezone: string, active: bool}> $sites */
+    public static function sites(Actor $actor, array $sites, string $csrf, string $error = '', string $motivo = ''): string
+    {
+        $rows = '';
+        foreach ($sites as $site) {
+            $rows .= '<tr>'
+                . '<td>' . self::e($site['code']) . '</td>'
+                . '<td>' . self::e($site['name']) . '</td>'
+                . '<td>' . self::e($site['timezone']) . '</td>'
+                . '<td>' . ($site['active'] ? 'activo' : 'desactivado') . '</td>'
+                . '<td><form method="post" action="/admin/centros/' . self::e(rawurlencode($site['code']))
+                . ($site['active'] ? '/desactivar' : '/activar') . '">' . self::csrf($csrf)
+                . '<button type="submit">' . ($site['active'] ? 'Desactivar' : 'Reactivar') . '</button></form></td>'
+                . '</tr>';
+        }
+
+        $content = '<section><h1>Centros de trabajo</h1>' . self::aviso($error, $motivo)
+            . '<table><thead><tr><th>Código</th><th>Nombre</th><th>Zona horaria</th><th>Estado</th><th></th></tr></thead>'
+            . '<tbody>' . $rows . '</tbody></table>'
+            . '<h2>Alta</h2>'
+            . '<form method="post" action="/admin/centros">' . self::csrf($csrf)
+            . '<p><label for="centro-codigo">Código</label><input id="centro-codigo" name="codigo" required placeholder="MTY-01"></p>'
+            . '<p><label for="centro-nombre">Nombre</label><input id="centro-nombre" name="nombre" required></p>'
+            . '<p><label for="centro-zona">Zona horaria IANA</label>'
+            . '<input id="centro-zona" name="zona" required value="America/Mexico_City" placeholder="America/Monterrey"></p>'
+            . '<button type="submit">Dar de alta</button></form>'
+            . '<p class="nota">La zona horaria decide el día de trabajo de una marca; la hora se guarda siempre en UTC.</p>'
+            . '</section>';
+
+        return self::layout('Centros', $content, $actor, $csrf);
+    }
+
+    public static function message(string $title, string $text): string
+    {
+        return self::layout($title, '<section class="corta"><h1>' . self::e($title) . '</h1>'
+            . '<p>' . self::e($text) . '</p><p><a href="/panel">Volver al panel</a></p></section>', null, '');
+    }
+
+    /** @param list<array{uid: string, worker_code: string, kind: string, occurred_at: string, origin: string, sealed: bool}> $punches */
+    private static function tablaMarcas(array $punches): string
+    {
+        if ($punches === []) {
+            return '<p class="nota">Todavía no hay marcas.</p>';
+        }
+
+        $rows = '';
+        foreach ($punches as $punch) {
+            $rows .= '<tr>'
+                . '<td>' . self::e($punch['occurred_at']) . '</td>'
+                . '<td>' . self::e(self::TIPOS[$punch['kind']] ?? $punch['kind']) . '</td>'
+                . '<td>' . self::e($punch['worker_code']) . '</td>'
+                . '<td>' . self::e($punch['origin']) . '</td>'
+                . '<td>' . ($punch['sealed'] ? 'con constancia de tiempo' : 'en cola de sellado') . '</td>'
+                . '</tr>';
+        }
+
+        return '<table><thead><tr><th>Instante (UTC)</th><th>Marca</th><th>Trabajador</th><th>Origen</th><th>Constancia</th></tr></thead>'
+            . '<tbody>' . $rows . '</tbody></table>';
+    }
+
+    private static function aviso(string $error, string $motivo = ''): string
+    {
+        if ($error === '') {
+            return '';
+        }
+
+        $mensaje = self::MENSAJES[$error] ?? 'No se completó la operación.';
+        if ($error === 'datos' && $motivo !== '') {
+            $mensaje .= ' ' . $motivo;
+        }
+
+        return '<p class="aviso" role="alert">' . self::e($mensaje) . '</p>';
+    }
+
+    private static function csrf(string $token): string
+    {
+        return '<input type="hidden" name="_csrf" value="' . self::e($token) . '">';
+    }
+
+    private static function layout(string $title, string $content, ?Actor $actor, string $csrf): string
+    {
+        $nav = '';
+        if ($actor !== null) {
+            $nav = '<nav><strong>' . self::e($actor->code) . '</strong>'
+                . ' <span class="rol">' . self::e($actor->role->value) . '</span>'
+                . ' <a href="/panel">Panel</a>'
+                . ' <a href="/marcas">Marcas</a>'
+                . ($actor->canAdminister()
+                    ? ' <a href="/admin/trabajadores">Personas</a> <a href="/admin/centros">Centros</a>'
+                    : '')
+                . '<form method="post" action="/salir" class="enlinea">' . self::csrf($csrf)
+                . '<button type="submit">Salir</button></form></nav>';
+        }
+
+        return '<!doctype html><html lang="es"><head><meta charset="utf-8">'
+            . '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            . '<title>' . self::e($title) . ' · OpenClockIn</title>'
+            . '<style>' . self::css() . '</style>'
+            . '</head><body><header>' . $nav . '</header>'
+            . '<main id="principal" tabindex="-1">' . $content . '</main></body></html>';
+    }
+
+    private static function css(): string
+    {
+        return 'body{font-family:system-ui,sans-serif;margin:0;line-height:1.5;color:#1b1b1b;background:#fff}'
+            . 'header{background:#0f2b46;color:#fff;padding:.6rem 1rem}'
+            . 'header a{color:#fff;margin-right:.75rem}header form.enlinea{display:inline;margin:0}'
+            . 'nav .rol{opacity:.75;margin-right:1rem}'
+            . 'main{padding:1rem;max-width:60rem}'
+            . 'label{display:block;font-weight:600;margin-bottom:.25rem}'
+            . 'input,select{font:inherit;padding:.4rem;border:1px solid #767676;border-radius:4px;max-width:22rem}'
+            . 'button{font:inherit;padding:.45rem .9rem;border:1px solid #0f2b46;background:#0f2b46;color:#fff;border-radius:4px;cursor:pointer}'
+            . 'table{border-collapse:collapse;width:100%;margin:.75rem 0}'
+            . 'th,td{border-bottom:1px solid #d8d8d8;padding:.4rem;text-align:left;vertical-align:middle}'
+            . 'td form{display:inline-block;margin:0 .4rem .2rem 0}'
+            . '.nota{color:#4a4a4a;font-size:.9rem}'
+            . '.aviso{background:#fdf3d7;border-left:4px solid #b8860b;padding:.6rem .8rem}'
+            . '.corta{max-width:28rem}.oculto{position:absolute;left:-9999px}';
+    }
+
+    private static function e(string $value): string
+    {
+        return htmlspecialchars($value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+}

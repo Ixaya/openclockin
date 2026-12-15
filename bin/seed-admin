@@ -1,0 +1,93 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * php bin/seed-admin [--code=admin] [--name="Administración"] [--password=***]
+ *
+ * Siembra el primer administrador de una instalación nueva: sin él no hay quién entre a
+ * dar de alta a nadie.
+ *
+ * Es **idempotente**: si la cuenta ya existe no toca nada —tampoco la contraseña— y sale
+ * con 0, para poder ejecutarlo en cada despliegue sin miedo a rescribir credenciales.
+ *
+ * La contraseña se lee, en este orden: `--password=***`, `OPENCLOCKIN_ADMIN_PASSWORD`, o la
+ * entrada estándar. Se prefiere la variable de entorno: una contraseña en los argumentos
+ * queda en el historial del shell y en la lista de procesos.
+ */
+
+use OpenClockIn\Auth;
+use OpenClockIn\Db;
+use OpenClockIn\Staff;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$code = 'admin';
+$name = 'Administración';
+$password = null;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if (str_starts_with($argument, '--code=')) {
+        $code = substr($argument, 7);
+        continue;
+    }
+    if (str_starts_with($argument, '--name=')) {
+        $name = substr($argument, 7);
+        continue;
+    }
+    if (str_starts_with($argument, '--password=***')) {
+        $password = substr($argument, 11);
+        continue;
+    }
+    if ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/seed-admin [--code=admin] [--name=\"Administración\"] [--password=***]\n");
+        fwrite(STDOUT, "  la contraseña se puede pasar en OPENCLOCKIN_ADMIN_PASSWORD o por la entrada estándar\n");
+        exit(0);
+    }
+
+    fwrite(STDERR, "argumento desconocido: {$argument}\n");
+    exit(2);
+}
+
+if ($password === null) {
+    $fromEnv = getenv('OPENCLOCKIN_ADMIN_PASSWORD');
+    if (is_string($fromEnv) && $fromEnv !== '') {
+        $password = $fromEnv;
+    }
+}
+
+if ($password === null || $password === '') {
+    fwrite(STDERR, 'contraseña del administrador: ');
+    $line = fgets(STDIN);
+    $password = $line === false ? '' : trim($line);
+}
+
+try {
+    $pdo = Db::fromEnv();
+
+    Staff::assertAccountCode($code);
+    Auth::assertPassword($password);
+
+    $statement = $pdo->prepare('SELECT role FROM account WHERE code = :code');
+    $statement->execute([':code' => $code]);
+    $role = $statement->fetchColumn();
+
+    if ($role !== false) {
+        fwrite(STDOUT, sprintf("ya existe: %s (rol %s), sin cambios\n", $code, (string) $role));
+        exit(0);
+    }
+
+    $pdo->prepare(
+        'INSERT INTO account (worker_id, code, role, password_hash) VALUES (NULL, :code, :role, :hash)'
+    )->execute([
+        ':code' => $code,
+        ':role' => 'admin',
+        ':hash' => Auth::hash($password),
+    ]);
+
+    fwrite(STDOUT, sprintf("administrador creado: %s (%s)\n", $code, $name));
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: ' . $e->getMessage() . "\n");
+    exit(1);
+}
