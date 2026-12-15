@@ -40,6 +40,7 @@ final class TstInfo
         private readonly string $serialNumber,
         private readonly \DateTimeImmutable $genTime,
         private readonly array $extensions,
+        private readonly ?string $nonce,
         private readonly string $raw,
     ) {
     }
@@ -75,6 +76,7 @@ final class TstInfo
         $serialNumber = self::binaryToDecimal(DerElement::magnitude($fields[3]->value()));
         $genTime = self::parseGeneralizedTime($fields[4]);
         $extensions = [];
+        $nonce = null;
 
         for ($i = 5, $n = count($fields); $i < $n; $i++) {
             $field = $fields[$i];
@@ -83,11 +85,20 @@ final class TstInfo
                 foreach ($field->children() as $extensionElement) {
                     $extensions[] = TstInfoExtension::fromElement($extensionElement);
                 }
+
+                continue;
             }
-            // accuracy, ordering, nonce y tsa no se exponen en esta tarjeta: se ignoran sin romper.
+
+            // El nonce es lo único de la cola opcional que este producto necesita: sirve para
+            // atar la respuesta a la petición (RFC 3161 §2.4.2) y sin él una respuesta vieja
+            // del mismo PSC podría colarse como si fuera de este intento.
+            if ($field->tag() === DerElement::TAG_INTEGER) {
+                $nonce = self::binaryToDecimal(DerElement::magnitude($field->value()));
+            }
+            // accuracy, ordering y tsa no se exponen: se aceptan y se ignoran sin romper.
         }
 
-        return new self($version, $policy, $messageImprint, $serialNumber, $genTime, $extensions, $sequence->raw());
+        return new self($version, $policy, $messageImprint, $serialNumber, $genTime, $extensions, $nonce, $sequence->raw());
     }
 
     /**
@@ -147,6 +158,17 @@ final class TstInfo
         }
 
         return null;
+    }
+
+    /**
+     * Nonce que el PSC devolvió, si lo devolvió, como cadena decimal.
+     *
+     * Devolverlo permite al cliente comprobar que la respuesta contesta a *su* petición y no
+     * a otra del mismo PSC con la misma huella.
+     */
+    public function nonce(): ?string
+    {
+        return $this->nonce;
     }
 
     /**
