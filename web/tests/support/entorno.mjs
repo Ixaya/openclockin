@@ -185,6 +185,26 @@ export async function levantar() {
       }
     }
 
+    // --- una marca en el instante que se diga, por el mismo camino que un fichaje -----
+    //
+    // La usa la prueba del informe: para comprobar que la pantalla enseña «9:00» hace falta un
+    // día que dure nueve horas, y el reloj de PostgreSQL no se puede mover desde una prueba de
+    // integración. No es un doble: la marca entra por `Ledger::appendPunch`, con su documento
+    // canónico y su hash, igual que las demás.
+    const marcar = (worker, tipo, instante, dia, centro = CENTRO.codigo) => {
+      const codigo = [
+        `require '${RAIZ}/vendor/autoload.php';`,
+        '$pdo = OpenClockIn\\Db::fromEnv();',
+        '(new OpenClockIn\\Ledger($pdo))->appendPunch(new OpenClockIn\\PunchRecord(',
+        `  OpenClockIn\\Uuid::v4(), ${JSON.stringify(worker)}, ${JSON.stringify(centro)},`,
+        `  ${JSON.stringify(dia)}, ${JSON.stringify(tipo)},`,
+        `  new DateTimeImmutable(${JSON.stringify(instante)}), 'web'`,
+        '));'
+      ].join('\n')
+
+      ejecutar(PHP, ['-r', codigo], { cwd: RAIZ, env: entorno })
+    }
+
     // --- la interfaz compilada ---------------------------------------------
     const puertoNuxt = Number(process.env.OPENCLOCKIN_NUXT_PORT || puertoLibre(3111))
     const base = `http://127.0.0.1:${puertoNuxt}`
@@ -196,14 +216,18 @@ export async function levantar() {
         OPENCLOCKIN_API_PHP: api,
         // La entrada rápida del demo abre la sesión con la cuenta pública del demo: en las
         // pruebas es la misma contraseña que la del arnés, para no inventar credenciales.
-        OPENCLOCKIN_DEMO_PASSWORD: CLAVE
+        OPENCLOCKIN_DEMO_PASSWORD: CLAVE,
+        // El portal administrativo entra con la cuenta de administración del arnés (`admin`),
+        // igual que el demo entra con la suya (`admin-demo`): la identidad la da el API.
+        OPENCLOCKIN_ADMIN_CODIGO: 'admin',
+        OPENCLOCKIN_ADMIN_PASSWORD: CLAVE
       },
       stdio: 'ignore'
     })
     cerrar.push(() => nuxt.kill())
     await esperarPuerto(`${base}/entrar`)
 
-    return { base, api, baseDatos, cerrar: limpiar }
+    return { base, api, baseDatos, marcar, cerrar: limpiar }
   } catch (fallo) {
     await limpiar()
     throw fallo
