@@ -35,4 +35,13 @@ final class Actor
 
         return $this->workerCode === $workerCode;
     }
+
+    /**
+     * ¿Puede corregir marcas? Es el rol, no el formulario: un `POST` no puede ascender a
+     * nadie, y la pantalla no decide esto por su cuenta.
+     */
+    public function mayCorrectPunches(): bool
+    {
+        return $this->role->mayCorrectPunches();
+    }
 }
