@@ -14,6 +14,15 @@ export default defineNuxtConfig({
   // La dirección del API de fichaje (PHP) se lee en el servidor de `OPENCLOCKIN_API_PHP`:
   // sin ella la interfaz no inventa un estado, dice que no puede leer el del servidor.
 
+  // El código del centro del demo lo pone el despliegue, no la interfaz: la portada enlaza al
+  // terminal de ese centro. Se fija al compilar con `OPENCLOCKIN_DEMO_CENTRO`, y en caliente con
+  // `NUXT_PUBLIC_DEMO_CENTRO`.
+  runtimeConfig: {
+    public: {
+      demoCentro: process.env.OPENCLOCKIN_DEMO_CENTRO ?? 'DEMO-01'
+    }
+  },
+
   app: {
     head: {
       htmlAttrs: { lang: 'es-MX' },
@@ -24,7 +33,7 @@ export default defineNuxtConfig({
         { name: 'robots', content: 'noindex, nofollow' },
         {
           name: 'description',
-          content: 'Reloj checador con libro append-only y sellado de tiempo (RFC 3161) por un PSC acreditado.'
+          content: 'Demo pública de un reloj checador con sellos de prueba'
         }
       ],
       link: [{ rel: 'icon', href: '/marca/ixaya.svg', type: 'image/svg+xml' }]
@@ -33,8 +42,9 @@ export default defineNuxtConfig({
 
   nitro: {
     // Sin caché en ninguna pantalla ni en el API: el estado es del momento.
+    // La portada no redirige: `/` sirve la misma pantalla de fichaje (alias en `pages/fichar.vue`)
+    // para que la banda de demo esté en el HTML de la URL que se comparte.
     routeRules: {
-      '/': { redirect: { to: '/fichar', statusCode: 302 } },
       '/fichar': { headers: { 'cache-control': 'no-store' } },
       '/t/**': { headers: { 'cache-control': 'no-store' } },
       '/api/**': { headers: { 'cache-control': 'no-store' } }

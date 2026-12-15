@@ -1,39 +1,47 @@
 <script setup lang="ts">
 /**
- * El sello, dicho sin adornos. «Sellada» sólo si el PSC contestó; si no, «en cola
- * de sellado», con lo que eso significa: guardada sí, con constancia todavía no.
+ * El sello, dicho sin adornos.
+ *
+ * «Sellada» sólo si el token lo emitió un PSC contratado. Mientras la marca esté en cola —o
+ * cuando el token salió del transporte de pruebas (`sellado.activo = false`, como en este
+ * demo, que no tiene PSC)— la pantalla dice «Sello de pruebas» con el texto literal y no
+ * promete nada que el producto no pueda sostener.
  */
 import { computed } from 'vue'
 import type { Marca } from '~~/server/utils/contrato'
 import { horaLocalSeg } from '~/utils/formato'
+import { selloMostrado, TEXTO_SELLO_DE_PRUEBAS } from '~/utils/sello'
 
 const props = defineProps<{
   sello: Marca['sello']
   zona: string
+  /** `estado.sellado.activo` del API: hay PSC contratado, no un transporte de pruebas. */
+  selladoActivo: boolean
 }>()
 
-const sellada = computed(() => props.sello.estado === 'sellada')
+const como = computed(() => selloMostrado(props.sello, props.selladoActivo))
+const sellada = computed(() => como.value === 'sellada')
+const enCola = computed(() => como.value === 'en_cola')
 const emitido = computed(() =>
   props.sello.selloUtc ? horaLocalSeg(props.sello.selloUtc, props.zona) : ''
 )
 </script>
 
 <template>
-  <div class="sello" :class="sellada ? 'sello--sellada' : 'sello--en_cola'" role="status">
-    <p class="sello__etiqueta">{{ sellada ? 'Sellada' : 'En cola de sellado' }}</p>
+  <div class="sello" :class="sellada ? 'sello--sellada' : 'sello--pruebas'" role="status">
+    <template v-if="sellada">
+      <p class="sello__etiqueta">Sellada</p>
+      <p class="sello__detalle">
+        El PSC selló este registro a las
+        <time class="mono" :datetime="sello.selloUtc ?? ''">{{ emitido }}</time>. El sello acredita
+        que el registro existía, con este contenido, desde ese instante y que no se alteró después. La
+        hora del fichaje es otra: la pone el servidor y el sello no la ratifica.
+      </p>
+    </template>
 
-    <p v-if="sellada" class="sello__detalle">
-      El PSC selló este registro a las
-      <time class="mono" :datetime="sello.selloUtc ?? ''">{{ emitido }}</time>. El sello acredita
-      que el registro existía, con este contenido, desde ese instante y que no se alteró después. La
-      hora del fichaje es otra: la pone el servidor y el sello no la ratifica.
-    </p>
-    <p v-else class="sello__detalle">
-      La marca está guardada, pero <strong>todavía no hay constancia</strong>: se sellará cuando el
-      PSC responda. La hora registrada es la del servidor y no cambia.
-    </p>
+    <p v-else class="sello__pruebas">{{ TEXTO_SELLO_DE_PRUEBAS }}</p>
 
-    <dl v-if="sellada" class="sello__datos">
+    <dl v-if="sello.estado === 'sellada'" class="sello__datos">
       <div>
         <dt>Folio</dt>
         <dd class="mono">{{ sello.folio }}</dd>
@@ -43,7 +51,7 @@ const emitido = computed(() =>
         <dd class="mono">{{ sello.politica }}</dd>
       </div>
     </dl>
-    <p v-else class="sello__datos nota">
+    <p v-else-if="enCola" class="sello__datos nota">
       Intentos de sellado: {{ sello.intentos }}.
     </p>
   </div>

@@ -5,14 +5,27 @@
  */
 import type { Correccion } from '~~/server/utils/contrato'
 import { horaLocal, huellaCorta } from '~/utils/formato'
+import { selloMostrado } from '~/utils/sello'
 
 const props = defineProps<{
   marca: Correccion
   correcciones: Correccion[]
   zona: string
+  /** `estado.sellado.activo` del API: hay PSC contratado, no un transporte de pruebas. */
+  selladoActivo: boolean
 }>()
 
 const tieneCorreccion = computed(() => props.correcciones.length > 0)
+
+/**
+ * Lo que dice el renglón sobre el sello. En el demo —sin PSC— ninguna marca puede decir
+ * «Sellada»: lo que hay es un sello de pruebas, y se llama así.
+ */
+const como = computed(() => selloMostrado(props.marca.sello, props.selladoActivo))
+const textoSello = computed(() => {
+  if (como.value === 'sellada') return 'Sellada'
+  return como.value === 'pruebas' ? 'Sello de pruebas' : 'En cola de sellado'
+})
 </script>
 
 <template>
@@ -32,9 +45,9 @@ const tieneCorreccion = computed(() => props.correcciones.length > 0)
 
     <span
       class="marca-fila__sello"
-      :class="{ 'marca-fila__sello--cola': marca.sello.estado === 'en_cola' }"
+      :class="{ 'marca-fila__sello--cola': como !== 'sellada' }"
     >
-      {{ marca.sello.estado === 'sellada' ? 'Sellada' : 'En cola de sellado' }}
+      {{ textoSello }}
     </span>
 
     <div v-for="c in correcciones" :key="c.id" class="correccion">

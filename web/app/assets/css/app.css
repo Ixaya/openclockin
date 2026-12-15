@@ -75,6 +75,29 @@ select {
   top: var(--ix-space-2);
 }
 
+/* ------------------------------------------------------------ banda de demo */
+
+/* Lo primero de la página y en el HTML que sirve el servidor: si el aviso llega por
+   JavaScript, no llega. Tinte de atención declarado —el mismo par que el sello en cola—:
+   texto #7a4a00 sobre #f3eee5, 6,06:1. Se lee a 375 px sin desplazar. */
+.banda-demo {
+  border-bottom: var(--ix-border-hairline) solid var(--ix-color-rule-strong);
+  border-left: 4px solid var(--ix-color-attention);
+  background: #f3eee5;
+  color: var(--ix-color-attention);
+}
+
+.banda-demo .contenedor {
+  padding-block: var(--ix-space-3);
+}
+
+.banda-demo__texto {
+  margin: 0;
+  font-size: var(--ix-text-sm);
+  font-weight: var(--ix-weight-medium);
+  line-height: var(--ix-leading-normal);
+}
+
 .barra {
   border-bottom: var(--ix-border-hairline) solid var(--ix-color-rule);
 }
@@ -328,6 +351,11 @@ h2 {
   cursor: progress;
 }
 
+/* La portada del demo usa ese mismo botón como enlace: igual de grande, sin subrayado. */
+a.boton-fichar {
+  text-decoration: none;
+}
+
 .secundarias {
   display: grid;
   gap: var(--ix-space-2);
@@ -484,15 +512,21 @@ h2 {
   color: var(--ix-color-link);
 }
 
-/* En cola: color de atención. Tinte declarado = atención al 8 % sobre papel
-   (#7a4a00 sobre #fdfcf9 → #f3eee5). Texto de atención sobre el tinte: 6,06:1. */
-.sello--en_cola {
+/* Sello de pruebas: color de atención. Mismo tinte declarado que la banda de demo y el
+   sello en cola (#7a4a00 sobre #f3eee5 → 6,06:1). Es el estado del demo: sin PSC contratado
+   no hay token de un prestador acreditado, y la pantalla lo dice con el texto literal. */
+.sello--pruebas {
   border-left: 4px solid var(--ix-color-attention);
   background: #f3eee5;
 }
 
-.sello--en_cola .sello__etiqueta {
+.sello__pruebas {
+  margin: 0;
   color: var(--ix-color-attention);
+  font-size: var(--ix-text-md);
+  font-weight: var(--ix-weight-medium);
+  line-height: var(--ix-leading-normal);
+  overflow-wrap: anywhere;
 }
 
 /* ------------------------------------------------------------- avisos y error */
@@ -642,6 +676,85 @@ h2 {
   align-items: center;
 }
 
+/* --------------------------------------------------- entrada rápida del demo */
+
+/* La lista corta del demo: un botón por persona de prueba, alto y ancho, para tocar de pie y
+   con prisa. Es una pantalla de demostración, no una identificación de producto. */
+.demo-entrada {
+  padding: var(--ix-space-4);
+  border: 1px solid var(--ix-color-rule-strong);
+  background: var(--ix-color-surface-sunken);
+}
+
+.demo-entrada__titulo {
+  font-size: var(--ix-text-xl);
+  font-weight: var(--ix-weight-bold);
+}
+
+.demo-entrada__lista {
+  display: grid;
+  gap: var(--ix-space-2);
+}
+
+.boton-trabajador {
+  display: flex;
+  width: 100%;
+  min-height: 4rem;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: var(--ix-space-2) var(--ix-space-3);
+  border: 1px solid var(--ix-color-rule-strong);
+  background: var(--ix-color-bg);
+  color: var(--ix-color-text);
+  cursor: pointer;
+  text-align: left;
+}
+
+.boton-trabajador:hover {
+  border-color: var(--ix-color-link);
+  box-shadow: inset 0 0 0 1px var(--ix-color-link);
+}
+
+.boton-trabajador__codigo {
+  font-family: var(--ix-font-mono);
+  font-size: var(--ix-text-lg);
+  font-weight: var(--ix-weight-bold);
+  letter-spacing: var(--ix-tracking-tight);
+}
+
+.boton-trabajador__nombre {
+  color: var(--ix-color-text-muted);
+  font-size: var(--ix-text-sm);
+}
+
+/* El terminal de producto (PIN o tarjeta) sigue ahí, plegado: el demo no lo esconde, pero
+   tampoco deja que tape la entrada del demo en una pantalla de 375 px. */
+.terminal-producto {
+  border-top: var(--ix-border-hairline) solid var(--ix-color-rule);
+  padding-top: var(--ix-space-3);
+}
+
+.terminal-producto summary {
+  min-height: var(--ix-tap-target);
+  display: flex;
+  align-items: center;
+  color: var(--ix-color-text-muted);
+  font-size: var(--ix-text-md);
+  cursor: pointer;
+}
+
+/* En el terminal todo se lee a un brazo de distancia: el botón de fichar es el texto más
+   grande de la pantalla, por encima del título del centro y de la lista. */
+.terminal .boton-fichar {
+  min-height: 7rem;
+}
+
+.terminal .boton-fichar__texto {
+  font-size: clamp(1.75rem, 1.35rem + 1.8vw, 2.5rem);
+}
+
 /* ------------------------------------------------------------------ utilidad */
 
 .oculto-visual {
@@ -698,6 +811,53 @@ h2 {
     z-index: 3;
     padding: var(--ix-space-2) 0;
     background: var(--ix-color-bg);
+  }
+
+  /* A 375×667 la confirmación tiene que caber sin desplazar: la banda, el título y la etiqueta
+     del sello se ven de una vez. El texto del sello no se abrevia —es literal—, se ajusta el
+     aire y la escala de lo que no es la etiqueta. */
+  .pantalla {
+    padding-top: var(--ix-space-2);
+  }
+
+  .terminal__titulo {
+    font-size: var(--ix-text-xl);
+  }
+
+  .confirmacion {
+    padding-top: 0;
+  }
+
+  .confirmacion.mt-5 {
+    margin-top: var(--ix-space-3);
+  }
+
+  .confirmacion__hora {
+    margin-top: var(--ix-space-2);
+    font-size: 2rem;
+  }
+
+  .confirmacion__contexto {
+    margin-top: var(--ix-space-1);
+    font-size: var(--ix-text-sm);
+  }
+
+  .sello {
+    margin-top: var(--ix-space-3);
+    padding: var(--ix-space-3);
+  }
+
+  .sello__pruebas {
+    font-size: var(--ix-text-sm);
+  }
+
+  /* A 375 px la lista del demo y el botón siguen mandando: menos relleno, mismo tamaño. */
+  .demo-entrada {
+    padding: var(--ix-space-3);
+  }
+
+  .terminal .boton-fichar {
+    min-height: 6rem;
   }
 }
 

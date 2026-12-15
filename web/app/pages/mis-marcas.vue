@@ -8,6 +8,7 @@
  */
 import type { Correccion, EstadoApi, ProblemaApi } from '~~/server/utils/contrato'
 import { diaLargo, llaveDia } from '~/utils/formato'
+import { TEXTO_SELLO_DE_PRUEBAS } from '~/utils/sello'
 
 const { data: resultado } = await useEstadoPhp('mis-marcas')
 
@@ -24,6 +25,8 @@ if (estado.value && !estado.value.trabajador) {
 
 const zona = computed(() => estado.value?.servidor.zona ?? 'America/Mexico_City')
 const periodo = computed(() => estado.value?.periodo ?? [])
+/** Sin PSC contratado no hay sello de verdad: lo que hay es de pruebas y se dice arriba. */
+const selladoActivo = computed(() => estado.value?.sellado.activo ?? false)
 
 /** Las correcciones cuelgan de la marca que corrigen, no viven sueltas. */
 const correccionesPorMarca = computed(() => {
@@ -68,6 +71,8 @@ useHead({ title: 'Mis marcas · OpenClockIn' })
       por qué.
     </p>
 
+    <p v-if="!selladoActivo" class="nota mt-3">{{ TEXTO_SELLO_DE_PRUEBAS }}</p>
+
     <div v-if="dias.length > 0" class="periodo">
       <section v-for="dia in dias" :key="dia.llave" :aria-labelledby="`dia-${dia.llave}`">
         <h2 :id="`dia-${dia.llave}`" class="dia__titulo">
@@ -80,6 +85,7 @@ useHead({ title: 'Mis marcas · OpenClockIn' })
             :marca="m"
             :correcciones="correccionesPorMarca.get(m.id) ?? []"
             :zona="zona"
+            :sellado-activo="selladoActivo"
           />
         </ul>
       </section>

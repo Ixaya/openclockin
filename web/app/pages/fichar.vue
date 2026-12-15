@@ -85,7 +85,11 @@ useHead({
         la primera.
       </p>
 
-      <SelloEstado :sello="confirmacion.marca.sello" :zona="estado.servidor.zona" />
+      <SelloEstado
+        :sello="confirmacion.marca.sello"
+        :zona="estado.servidor.zona"
+        :sellado-activo="estado.sellado.activo"
+      />
 
       <p class="confirmacion__huella">
         Huella SHA-256 del registro:
