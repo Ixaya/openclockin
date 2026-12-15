@@ -7,16 +7,20 @@ namespace OpenClockIn\Tests;
 use OpenClockIn\Http\App;
 use OpenClockIn\Http\Request;
 use OpenClockIn\Http\Response;
+use OpenClockIn\Informe;
 use OpenClockIn\Ledger;
 use OpenClockIn\PunchRecord;
 use OpenClockIn\Session;
 
 /**
- * El informe por HTTP: la pantalla y el CSV.
+ * El informe por HTTP: la pantalla, el CSV y la ruta JSON.
  *
  * Se pide con una sesión real (entrar por el formulario) porque lo que se prueba es lo que
  * ve quien administra, no una llamada al dominio: el alcance por rol, el 400 de un periodo
  * imposible, las cabeceras del fichero y el formato declarado del CSV.
+ *
+ * `GET /api/informe` también se prueba aquí —y no en `PortalHttpTest`— porque es el mismo
+ * informe con las mismas reglas; lo que cambia es la forma de la respuesta.
  *
  * Los datos son sintéticos: EMP-001 «Trabajadora de Prueba» en MTY-01.
  */
@@ -139,11 +143,59 @@ final class InformeHttpTest extends LedgerTestCase
             '/informe?periodo=trimestre',
             '/informe.csv?desde=2026-12-01&hasta=2029-12-01',
             '/informe?centro=NO-EXISTE',
+            '/informe?desde=2026-12-01&hasta=2026-12-01&trabajador=NO-EXISTE',
         ] as $ruta) {
             $response = $this->get($ruta, $this->supervisor());
 
             self::assertSame(400, $response->status, $ruta);
         }
+    }
+
+    public function testAWorkerCodeThatDoesNotExistIsA400AndNotAnEmptyReport(): void
+    {
+        $this->marca('in', '2026-12-01T15:00:00.000000Z', '2026-12-01');
+        $this->marca('out', '2026-12-01T19:00:00.000000Z', '2026-12-01');
+
+        $response = $this->get(
+            '/api/informe?desde=2026-12-01&hasta=2026-12-01&trabajador=NO-EXISTE',
+            $this->supervisor(),
+        );
+
+        self::assertSame(400, $response->status, 'un código que no existe no es una persona sin marcas');
+        self::assertSame('application/json; charset=UTF-8', $response->headers['Content-Type'] ?? '');
+
+        /** @var array<string, mixed> $body */
+        $body = json_decode($response->body, true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame('datos', $body['error'] ?? null, 'el mismo 400 que un periodo imposible');
+        self::assertStringContainsString('NO-EXISTE', (string) ($body['detalle'] ?? ''), 'el detalle dice qué código se pidió');
+        self::assertArrayNotHasKey('trabajadores', $body, 'un 400 no lleva una lista vacía que parezca un informe');
+    }
+
+    public function testTheJsonReportKeepsTheRowOfARealWorkerWithoutMarks(): void
+    {
+        // EMP-002 existe (es la supervisora) y no fichó ese día: sigue siendo 200 con su fila.
+        $this->marca('in', '2026-12-01T15:00:00.000000Z', '2026-12-01');
+
+        $response = $this->get(
+            '/api/informe?desde=2026-12-01&hasta=2026-12-01&trabajador=EMP-002',
+            $this->supervisor(),
+        );
+
+        self::assertSame(200, $response->status);
+
+        /** @var array<string, mixed> $body */
+        $body = json_decode($response->body, true, 512, JSON_THROW_ON_ERROR);
+
+        /** @var list<array<string, mixed>> $trabajadores */
+        $trabajadores = $body['trabajadores'];
+        self::assertCount(1, $trabajadores, 'la persona existe aunque no tenga marcas');
+        self::assertSame('EMP-002', $trabajadores[0]['codigo']);
+        self::assertSame('Supervisora de Prueba', $trabajadores[0]['nombre']);
+        self::assertSame(1, $trabajadores[0]['dias_sin_marca']);
+
+        /** @var list<array{tipo: string}> $incidencias */
+        $incidencias = $trabajadores[0]['dias'][0]['incidencias'];
+        self::assertSame(Informe::INCIDENCIA_DIA_SIN_MARCA, $incidencias[0]['tipo']);
     }
 
     public function testThePresetOfThePeriodIsResolvedByTheServer(): void
