@@ -11,6 +11,12 @@ import type { Accion } from '~~/server/utils/contrato'
 const props = defineProps<{
   accion: Accion
   formulario: { csrf: string; idem: string; destino: string } | null
+  /**
+   * A dónde se envía el formulario. El API dice `/fichar` para todas sus superficies; el
+   * terminal del demo tiene que mandarlo a su propia ruta, que es la que devuelve la marca a
+   * la pantalla del centro. Sin `destino` se usa el del API, tal cual.
+   */
+  destino?: string
 }>()
 
 const enviando = ref(false)
@@ -20,6 +26,7 @@ function alEnviar(): void {
 }
 
 const esPrincipal = computed(() => props.accion.principal)
+const accionDelFormulario = computed(() => props.destino ?? props.formulario?.destino ?? '/fichar')
 
 const sub = computed(() => {
   if (enviando.value) return 'Enviando…'
@@ -32,7 +39,7 @@ const sub = computed(() => {
 <template>
   <form
     method="post"
-    :action="formulario?.destino ?? '/fichar'"
+    :action="accionDelFormulario"
     :class="['fichaje-form', { 'fichaje-form--principal': esPrincipal }]"
     @submit="alEnviar"
   >
