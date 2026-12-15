@@ -459,8 +459,14 @@ final class Informe
      * de gente que quizá ni existe ya, y quien busca a alguien concreto lo pide por código y
      * ve sus días sin marca.
      *
+     * Un código que **no está en la base** no es una persona sin marcas: lanza
+     * `InvalidArgumentException`, que es el mismo camino que ya usa un periodo imposible, para
+     * que la ruta conteste `400 datos` en vez de un informe vacío que se lee como «no
+     * trabajó».
+     *
      * @param array<string, list<array{dia: string, kind: string, us: int, hora: string, centro: string}>> $marcas
      * @return array<string, string> código => nombre
+     * @throws InvalidArgumentException si el código pedido no existe en `worker`
      */
     private function nombres(array $marcas, string $workerCode): array
     {
@@ -480,9 +486,13 @@ final class Informe
             $statement = $this->pdo->prepare('SELECT code, full_name FROM worker WHERE code = :code');
             $statement->execute([':code' => $workerCode]);
             $row = $statement->fetch();
-            if ($row !== false) {
-                $nombres[(string) $row['code']] = (string) $row['full_name'];
+            if ($row === false) {
+                throw new InvalidArgumentException(sprintf(
+                    'El trabajador indicado no existe: «%s».',
+                    $workerCode,
+                ));
             }
+            $nombres[(string) $row['code']] = (string) $row['full_name'];
         }
 
         ksort($nombres);

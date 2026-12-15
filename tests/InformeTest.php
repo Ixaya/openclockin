@@ -222,6 +222,41 @@ final class InformeTest extends LedgerTestCase
         self::assertSame('CDMX-01', $porPersona['trabajadores'][0]['centros']);
     }
 
+    public function testAWorkerCodeThatIsNotInTheDatabaseIsADataError(): void
+    {
+        // «NO-EXISTE» no es una persona sin marcas: es un código que nadie tiene. Contestar
+        // «cero horas» se lee como «no trabajó», y no es eso lo que se preguntó.
+        $informe = new Informe($this->database->pdo());
+        $periodo = $informe->periodo('', '2026-12-01', '2026-12-01', self::ZONA, '2026-12-15');
+
+        try {
+            $informe->build($this->actor(), $periodo, '', 'NO-EXISTE');
+            self::fail('Un código que no está en la base se informó como si fuera una persona sin marcas');
+        } catch (InvalidArgumentException $e) {
+            self::assertStringContainsString('NO-EXISTE', $e->getMessage(), 'el detalle dice qué código se pidió');
+        }
+    }
+
+    public function testARealWorkerWithoutMarksInThePeriodStillHasTheirRow(): void
+    {
+        $this->seedSecondWorker('EMP-002');
+        $this->marca('in', '2026-12-01T15:00:00.000000Z', '2026-12-01');
+        $this->marca('out', '2026-12-01T19:00:00.000000Z', '2026-12-01');
+
+        // EMP-002 existe y no fichó ese día: sigue siendo el informe de una persona, con su
+        // fila y su día sin marca. La existencia no se confunde con la actividad.
+        $informe = $this->informe('2026-12-01', '2026-12-01', 'EMP-002');
+
+        self::assertCount(1, $informe['trabajadores'], 'la persona existe aunque no tenga marcas');
+        $trabajador = $informe['trabajadores'][0];
+        self::assertSame('EMP-002', $trabajador['codigo']);
+        self::assertSame('Segunda Persona de Prueba', $trabajador['nombre']);
+        self::assertSame(1, $trabajador['dias_sin_marca']);
+        self::assertSame(0, $trabajador['dias_con_marca']);
+        self::assertSame(0, $trabajador['segundos']);
+        self::assertSame(Informe::INCIDENCIA_DIA_SIN_MARCA, $trabajador['dias'][0]['incidencias'][0]['tipo']);
+    }
+
     public function testAWorkerCannotAskForAnotherWorkersHours(): void
     {
         $this->seedSecondWorker('EMP-002');
