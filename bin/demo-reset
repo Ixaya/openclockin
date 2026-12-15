@@ -138,10 +138,12 @@ function grantAppRole(PDO $pdo, string $role): bool
         'GRANT SELECT, INSERT, REFERENCES ON punch, punch_correction, seal, seal_refresh, evidence_bundle TO %s',
         $role,
     ));
-    // Tablas que sí se actualizan: personas, centros, cuentas, sesiones y la memoria del
-    // `_idem`. `shift` se lee; la v1 lo deriva de las marcas.
+    // Tablas que sí se actualizan: personas, centros, cuentas, sesiones, la memoria del
+    // `_idem` y la cola de sellado (`seal_job` no es evidencia: se actualiza con cada
+    // intento, y la aplicación la escribe en la misma transacción que la marca).
+    // `shift` se lee; la v1 lo deriva de las marcas.
     $pdo->exec(sprintf(
-        'GRANT SELECT, INSERT, UPDATE, DELETE ON site, worker, account, session, punch_idem, shift TO %s',
+        'GRANT SELECT, INSERT, UPDATE, DELETE ON site, worker, account, session, punch_idem, shift, seal_job TO %s',
         $role,
     ));
 

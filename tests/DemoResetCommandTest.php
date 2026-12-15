@@ -9,6 +9,7 @@ use OpenClockIn\Http\Request;
 use OpenClockIn\Session;
 use OpenClockIn\Tests\Support\TestDatabase;
 use OpenClockIn\Tests\Support\TimestampFixture;
+use PDOException;
 
 /**
  * Criterio de aceptación: `bin/demo-reset` deja la demo como nueva y se puede repetir.
@@ -101,6 +102,69 @@ final class DemoResetCommandTest extends LedgerTestCase
         self::assertSame(0, $second['exit'], 'segundo reinicio: ' . $second['output']);
         self::assertSame(6, $this->countRows('SELECT count(*) FROM worker'));
         self::assertSame(720, $this->countRows('SELECT count(*) FROM punch'));
+    }
+
+    /**
+     * El agujero por el que `seal_job` llegó a la demo: el reinicio corre como dueño del
+     * esquema, y el dueño no necesita `GRANT` para nada, así que una lista de permisos
+     * incompleta pasa desapercibida. Aquí se le da al reinicio un rol de sonda sin `LOGIN`
+     * (el superusuario de las pruebas puede `SET ROLE` en él) y se mira la cola **desde ese
+     * rol**: es la única forma de que el `GRANT` que falta se vea antes de que lo vea el
+     * público. Sin `seal_job` en el `GRANT`, la primera sentencia contesta 42501 y la demo
+     * se rompe en `/api/estado` en cuanto alguien está identificado.
+     */
+    public function testTheGrantReachesTheQueueTheApplicationWrites(): void
+    {
+        $pdo = $this->database->pdo();
+        $role = 'oc_app_' . bin2hex(random_bytes(4));
+        $created = false;
+
+        try {
+            $pdo->exec(sprintf('CREATE ROLE %s NOLOGIN', $role));
+            $created = true;
+
+            $result = $this->runReset(['OPENCLOCKIN_DEMO_APP_ROLE' => $role]);
+            self::assertSame(0, $result['exit'], 'salida del reinicio: ' . $result['output']);
+            self::assertStringContainsString('permisos re-aplicados a ' . $role, $result['output']);
+
+            // Una marca de la semilla: la cola de sellado tiene una fila por marca, así que
+            // el rol de la aplicación tiene que poder tocar esa fila, no una inventada.
+            $punch = (string) $pdo->query('SELECT uid FROM punch ORDER BY uid LIMIT 1')->fetchColumn();
+            self::assertNotSame('', $punch, 'la semilla tiene que haber dejado marcas que sellar');
+
+            // A partir de aquí, todo corre con los permisos del rol de la aplicación.
+            $pdo->exec('SET ROLE ' . $role);
+
+            try {
+                $pdo->prepare('DELETE FROM seal_job WHERE punch_uid = :punch')->execute([':punch' => $punch]);
+                $pdo->prepare('INSERT INTO seal_job (punch_uid) VALUES (:punch)')->execute([':punch' => $punch]);
+
+                $state = $pdo->prepare('SELECT state FROM seal_job WHERE punch_uid = :punch');
+                $state->execute([':punch' => $punch]);
+                self::assertSame('pending', $state->fetchColumn(), 'el rol de la aplicación lee su propia cola');
+
+                $updated = $pdo->prepare('UPDATE seal_job SET attempts = attempts + 1 WHERE punch_uid = :punch');
+                $updated->execute([':punch' => $punch]);
+                self::assertSame(1, $updated->rowCount(), 'el rol de la aplicación actualiza la cola');
+            } catch (PDOException $failure) {
+                self::fail(sprintf(
+                    'el rol de la aplicación no puede escribir `seal_job` (%s): el reinicio tiene que re-aplicarle el GRANT',
+                    $failure->getMessage(),
+                ));
+            }
+        } finally {
+            // Sin basura entre ejecuciones: se le quitan los permisos y después el rol. Va en
+            // `finally` porque una prueba roja no puede dejar un rol suelto en el clúster.
+            try {
+                $pdo->exec('RESET ROLE');
+                if ($created) {
+                    $pdo->exec('DROP OWNED BY ' . $role);
+                    $pdo->exec('DROP ROLE IF EXISTS ' . $role);
+                }
+            } catch (PDOException) {
+                // Si la base de la prueba ya no está, tampoco quedan permisos que soltar.
+            }
+        }
     }
 
     public function testTheResetRefusesADatabaseThatIsNotTheDemoOne(): void
