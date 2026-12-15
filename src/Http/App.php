@@ -15,12 +15,14 @@ use OpenClockIn\Fichaje;
 use OpenClockIn\FichajeRechazado;
 use OpenClockIn\Informe;
 use OpenClockIn\Instant;
+use OpenClockIn\Ledger;
 use OpenClockIn\LoginRejected;
 use OpenClockIn\PunchReader;
 use OpenClockIn\Role;
 use OpenClockIn\Session;
 use OpenClockIn\Staff;
 use OpenClockIn\TipoMarca;
+use OpenClockIn\Uuid;
 use PDO;
 use PDOException;
 use Throwable;
@@ -74,12 +76,15 @@ final class App
         $workerAction = [];
         $siteAction = [];
         $passwordAction = [];
+        $receiptAction = [];
         $workerMatch = $method === 'POST'
             && preg_match('#^/admin/trabajadores/([^/]+)/(activar|desactivar)$#', $path, $workerAction) === 1;
         $siteMatch = $method === 'POST'
             && preg_match('#^/admin/centros/([^/]+)/(activar|desactivar)$#', $path, $siteAction) === 1;
         $passwordMatch = $method === 'POST'
             && preg_match('#^/admin/trabajadores/([^/]+)/clave$#', $path, $passwordAction) === 1;
+        $receiptMatch = $method === 'GET'
+            && preg_match('#^/recibos/([^/]+)$#', $path, $receiptAction) === 1;
 
         $response = match (true) {
             $path === '/entrar' && $method === 'POST' => $this->login($request, $session),
@@ -101,8 +106,9 @@ final class App
             $workerMatch => $this->toggleWorker($request, $session, rawurldecode($workerAction[1]), $workerAction[2] === 'activar'),
             $siteMatch => $this->toggleSite($request, $session, rawurldecode($siteAction[1]), $siteAction[2] === 'activar'),
             $passwordMatch => $this->resetPassword($request, $session, rawurldecode($passwordAction[1])),
+            $receiptMatch => $this->receipt($session, rawurldecode($receiptAction[1])),
             $path === '/salir' || $path === '/api/estado' || $path === '/informe' || $path === '/informe.csv'
-                || str_starts_with($path, '/admin/') => Response::html(
+                || str_starts_with($path, '/admin/') || str_starts_with($path, '/recibos/') => Response::html(
                 Views::message('Método no permitido', 'Esa dirección no acepta ese método.'),
                 405,
             ),
@@ -611,6 +617,53 @@ final class App
         }
 
         return Response::redirect('/admin/trabajadores?error=cambio');
+    }
+
+    /**
+     * El recibo de una marca (`GET /recibos/<punch_uid>`): el paquete de evidencia que arma
+     * `Ledger::issueEvidenceBundle()`, servido tal cual se registró, para que se pueda
+     * verificar fuera de aquí con `bin/verify-receipt` —sin nuestra base y sin nuestra red—.
+     *
+     * Quién puede: el alcance es el mismo que el de las marcas (`PunchReader`); un trabajador
+     * sólo descarga sus recibos, y pedir el de otra persona es un 403, no un 404 silencioso
+     * que oculte si existe.
+     *
+     * Cada descarga **registra** el paquete en `evidence_bundle` (append-only): queda dicho
+     * qué se emitió y con qué hash, aunque el fichero se pierda.
+     */
+    private function receipt(Session $session, string $punchUid): Response
+    {
+        $actor = $this->actor($session);
+        if ($actor === null) {
+            return $this->sessionExpired();
+        }
+
+        $ledger = new Ledger($this->pdo);
+        $missing = static fn (): Response => Response::html(
+            Views::message('Recibo', 'Esa marca no existe en este libro.'),
+            404,
+        );
+
+        try {
+            Uuid::assert($punchUid, 'punch_uid');
+        } catch (InvalidArgumentException) {
+            return $missing();
+        }
+
+        $row = $ledger->punchRow($punchUid);
+        if ($row === null) {
+            return $missing();
+        }
+        if (! $actor->mayReadPunchesOf($row['worker_code'])) {
+            throw AccessDenied::because(sprintf(
+                'La cuenta %s sólo puede descargar sus propios recibos.',
+                $actor->code,
+            ));
+        }
+
+        $bundle = $ledger->issueEvidenceBundle($punchUid);
+
+        return Response::jsonDownload($bundle['canonical'], 'recibo-' . $punchUid . '.json');
     }
 
     private function actor(Session $session): ?Actor

@@ -62,6 +62,22 @@ final class Response
         ], $body);
     }
 
+    /**
+     * Un recibo para descargar. El cuerpo va **tal cual** se emitió y registró (el JSON
+     * canónico del paquete), sin volver a serializarlo: si se reescribiera, el fichero
+     * dejaría de ser el documento que quedó en `evidence_bundle` y lo que verifica
+     * `bin/verify-receipt` sería otra cosa.
+     */
+    public static function jsonDownload(string $body, string $filename): self
+    {
+        $safe = preg_replace('/[^A-Za-z0-9._-]/', '', $filename) ?? 'recibo.json';
+
+        return new self(200, [
+            'Content-Type' => 'application/json; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="' . $safe . '"',
+        ], $body);
+    }
+
     public function withHeader(string $name, string $value): self
     {
         $headers = $this->headers;
