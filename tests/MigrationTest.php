@@ -14,7 +14,11 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Criterio de aceptación: las migraciones se aplican y se revierten limpias en una
- * base vacía.
+ * base vacía, una a una.
+ *
+ * Orden vigente (las tres ramas de la v1, ya integradas):
+ *   0001 ledger · 0002 append-only · 0003 instante atado al documento (fix de integridad)
+ *   0004 acceso y alta · 0005 clave `_idem` del fichaje
  */
 final class MigrationTest extends TestCase
 {
@@ -38,18 +42,18 @@ final class MigrationTest extends TestCase
 
         self::assertSame([], $this->tables($pdo), 'la base debe estar vacía antes de migrar');
 
-        self::assertSame(['0001', '0002', '0003'], $this->database->migrator()->up());
+        self::assertSame(['0001', '0002', '0003', '0004', '0005'], $this->database->migrator()->up());
         self::assertSame(
-            ['evidence_bundle', 'punch', 'punch_correction', 'seal', 'seal_refresh', 'shift', 'site', 'worker'],
+            ['account', 'evidence_bundle', 'punch', 'punch_correction', 'punch_idem', 'seal', 'seal_refresh', 'session', 'shift', 'site', 'worker'],
             $this->tables($pdo),
         );
         self::assertTrue($this->viewExists($pdo, 'punch_status'));
 
         $status = $this->database->migrator()->status();
-        self::assertSame(['0001', '0002', '0003'], array_column($status, 'version'));
-        self::assertSame([true, true, true], array_column($status, 'applied'));
+        self::assertSame(['0001', '0002', '0003', '0004', '0005'], array_column($status, 'version'));
+        self::assertSame([true, true, true, true, true], array_column($status, 'applied'));
 
-        self::assertSame(['0003', '0002', '0001'], $this->database->migrator()->reset());
+        self::assertSame(['0005', '0004', '0003', '0002', '0001'], $this->database->migrator()->reset());
         self::assertSame([], $this->tables($pdo));
         self::assertFalse($this->viewExists($pdo, 'punch_status'));
         self::assertSame([], $this->functions($pdo), 'las funciones de inmutabilidad también se van');
@@ -66,11 +70,20 @@ final class MigrationTest extends TestCase
     {
         $this->database->migrate();
 
+        self::assertSame(['0005'], $this->database->migrator()->down(1));
+        self::assertNotContains('punch_idem', $this->tables($this->database->pdo()), 'la clave _idem era de la 0005');
+        self::assertContains('punch', $this->tables($this->database->pdo()), 'el libro sigue en pie');
+
+        self::assertSame(['0004'], $this->database->migrator()->down(1));
+        self::assertNotEmpty($this->tables($this->database->pdo()), 'el libro sigue en pie tras revertir sólo la 0004');
+        self::assertNotContains('account', $this->tables($this->database->pdo()));
+        self::assertFalse($this->columnExists($this->database->pdo(), 'site', 'active'), 'la columna active era de la 0004');
+
         self::assertSame(['0003'], $this->database->migrator()->down(1));
         self::assertNotEmpty($this->tables($this->database->pdo()), 'el esquema sigue en pie tras revertir sólo la 0003');
 
         self::assertSame(['0002'], $this->database->migrator()->down(1));
-        self::assertNotEmpty($this->tables($this->database->pdo()), 'el esquema sigue en pie tras revertir sólo la 0002');
+        self::assertNotEmpty($this->tables($this->database->pdo()));
 
         self::assertSame(['0001'], $this->database->migrator()->down(1));
         self::assertSame([], $this->tables($this->database->pdo()));
@@ -85,6 +98,8 @@ final class MigrationTest extends TestCase
         $this->database->migrate()->seed();
         $pdo = $this->database->pdo();
 
+        self::assertSame(['0005'], $this->database->migrator()->down(1));
+        self::assertSame(['0004'], $this->database->migrator()->down(1));
         self::assertSame(['0003'], $this->database->migrator()->down(1));
 
         $uid = Uuid::v4();
@@ -120,6 +135,32 @@ final class MigrationTest extends TestCase
         self::assertSame(1, (int) $count->fetchColumn(), 'sin la 0003 la fila entra: por eso hizo falta');
     }
 
+    public function testTheAuthTablesCarryTheirConstraints(): void
+    {
+        $this->database->migrate();
+        $pdo = $this->database->pdo();
+        $pdo->exec("INSERT INTO worker (code, full_name) VALUES ('EMP-001', 'Trabajadora de Prueba')");
+
+        // Rol fuera de los tres permitidos: la base no lo admite.
+        $rejected = false;
+        try {
+            $pdo->exec("INSERT INTO account (worker_id, code, role, password_hash)
+                        SELECT uid, 'X', 'dueño', 'x' FROM worker WHERE code = 'EMP-001'");
+        } catch (\PDOException) {
+            $rejected = true;
+        }
+        self::assertTrue($rejected, 'el rol sólo puede ser worker, supervisor o admin');
+
+        // Una cuenta de trabajador sin persona enlazada tampoco.
+        $rejected = false;
+        try {
+            $pdo->exec("INSERT INTO account (worker_id, code, role, password_hash) VALUES (NULL, 'Y', 'worker', 'x')");
+        } catch (\PDOException) {
+            $rejected = true;
+        }
+        self::assertTrue($rejected, 'un trabajador que ficha tiene que estar enlazado a su fila de worker');
+    }
+
     /** @return list<string> */
     private function tables(PDO $pdo): array
     {
@@ -138,6 +179,16 @@ final class MigrationTest extends TestCase
             "SELECT count(*) FROM pg_views WHERE schemaname = 'public' AND viewname = :name"
         );
         $statement->execute([':name' => $name]);
+
+        return (int) $statement->fetchColumn() === 1;
+    }
+
+    private function columnExists(PDO $pdo, string $table, string $column): bool
+    {
+        $statement = $pdo->prepare(
+            'SELECT count(*) FROM information_schema.columns WHERE table_name = :table AND column_name = :column'
+        );
+        $statement->execute([':table' => $table, ':column' => $column]);
 
         return (int) $statement->fetchColumn() === 1;
     }
