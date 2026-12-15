@@ -34,18 +34,18 @@ final class MigrationTest extends TestCase
 
         self::assertSame([], $this->tables($pdo), 'la base debe estar vacía antes de migrar');
 
-        self::assertSame(['0001', '0002', '0003'], $this->database->migrator()->up());
+        self::assertSame(['0001', '0002', '0003', '0004'], $this->database->migrator()->up());
         self::assertSame(
-            ['account', 'evidence_bundle', 'punch', 'punch_correction', 'seal', 'seal_refresh', 'session', 'shift', 'site', 'worker'],
+            ['account', 'evidence_bundle', 'punch', 'punch_correction', 'punch_idem', 'seal', 'seal_refresh', 'session', 'shift', 'site', 'worker'],
             $this->tables($pdo),
         );
         self::assertTrue($this->viewExists($pdo, 'punch_status'));
 
         $status = $this->database->migrator()->status();
-        self::assertSame(['0001', '0002', '0003'], array_column($status, 'version'));
-        self::assertSame([true, true, true], array_column($status, 'applied'));
+        self::assertSame(['0001', '0002', '0003', '0004'], array_column($status, 'version'));
+        self::assertSame([true, true, true, true], array_column($status, 'applied'));
 
-        self::assertSame(['0003', '0002', '0001'], $this->database->migrator()->reset());
+        self::assertSame(['0004', '0003', '0002', '0001'], $this->database->migrator()->reset());
         self::assertSame([], $this->tables($pdo));
         self::assertFalse($this->viewExists($pdo, 'punch_status'));
         self::assertSame([], $this->functions($pdo), 'las funciones de inmutabilidad también se van');
@@ -61,6 +61,10 @@ final class MigrationTest extends TestCase
     public function testDownGoesOneStepAtATime(): void
     {
         $this->database->migrate();
+
+        self::assertSame(['0004'], $this->database->migrator()->down(1));
+        self::assertNotContains('punch_idem', $this->tables($this->database->pdo()), 'la clave _idem era de la 0004');
+        self::assertContains('punch', $this->tables($this->database->pdo()), 'el libro sigue en pie');
 
         self::assertSame(['0003'], $this->database->migrator()->down(1));
         self::assertNotEmpty($this->tables($this->database->pdo()), 'el libro sigue en pie tras revertir sólo la 0003');
