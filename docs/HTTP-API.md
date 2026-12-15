@@ -42,6 +42,8 @@ así que `composer install` puede exigir `--ignore-platform-req=ext-pdo_pgsql`.
 | `GET` | `/marcas` | sesión | Marcas. `?worker_code=` sólo para supervisor y administrador. |
 | `GET` | `/informe` | sesión | Informe de horas e incidencias del periodo. `?desde=&hasta=` o `?periodo=semana\|quincena\|mes`; `?centro=` y `?trabajador=` acotan. |
 | `GET` | `/informe.csv` | sesión | El mismo informe en CSV. Mismos parámetros; la fila de totales va después de cada trabajador. |
+| `GET` | `/api/admin/portal` | supervisor · admin | El día del equipo en JSON: trabajadores, entrada, salida, en curso y las marcas con su estado de sello. `?dia=AAAA-MM-DD` y `?centro=<code>`. Sin sesión, `401`; un trabajador, `403`. |
+| `GET` | `/api/informe` | sesión | El mismo informe de `/informe`, en JSON, con las etiquetas de las incidencias de la propia pieza. Mismos parámetros y mismo alcance por rol. |
 | `GET` | `/admin/trabajadores` | admin | Lista y formulario de alta. |
 | `POST` | `/admin/trabajadores` | admin | Alta de persona + cuenta (`codigo`, `nombre`, `acceso`, `rol`, `contrasena`, `pin`). |
 | `POST` | `/admin/trabajadores/<code>/desactivar` | admin | `active = false`. No borra nada. |
@@ -160,6 +162,53 @@ sello, la marca sigue diciendo `en_cola`, nunca `sellada`. Detalle en `docs/SEAL
 El rol de la aplicación sigue la regla de `docs/EVIDENCE.md` §6: `INSERT`, `SELECT` y
 `REFERENCES` sobre las tablas del libro, y nada más. Dar de baja a una persona es un `UPDATE`
 sobre `worker`/`site`, que son datos maestros, no evidencia.
+
+## Portal administrativo (`GET /api/admin/portal`)
+
+Lo que pintan las tres pantallas del panel (`/admin`, `/admin/turnos` y, con
+`GET /api/informe`, `/admin/informe`), en una sola respuesta y **sólo leyendo** el libro. Es de
+supervisor y administrador: un trabajador recibe `403` y sin sesión es `401` (el que pregunta es
+un cliente JSON, y un `303` a un formulario de entrada no le sirve de nada).
+
+```json
+{
+  "servidor": { "ahoraUtc": "…Z", "zona": "America/Mexico_City", "dia": "2026-12-15" },
+  "dia": "2026-12-15",
+  "centro": { "id": "DEMO-01", "nombre": "Centro Sintético DEMO-01", "token": "DEMO-01" },
+  "sellado": { "activo": false },
+  "trabajadores": [{
+    "codigo": "EMP-001", "nombre": "Trabajadora de Prueba 01", "activo": true,
+    "estado": "en_turno", "entrada": "09:00", "salida": null, "enCurso": true,
+    "ultima": { "tipo": "entrada", "etiqueta": "Entrada", "dia": "2026-12-15",
+                "horaLocal": "09:00", "servidorUtc": "…Z",
+                "sello": { "estado": "en_cola", "folio": null, "politica": null,
+                           "selloUtc": null, "intentos": 0 } },
+    "marcas": [/* las del día, en orden, con su centro y su sello */]
+  }],
+  "totales": { "trabajadores": 6, "enTurno": 1, "sinTurno": 5, "marcas": 1 }
+}
+```
+
+Tres cosas que este contrato decide, y por qué:
+
+1. **No hay horas trabajadas aquí.** Se derivan sólo `entrada` (primera marca `in` vigente del
+   día), `salida` (última `out` vigente) y `enCurso` (hay entrada y no hay salida: la misma
+   condición con la que el informe declara `jornada_incompleta`). El tiempo trabajado, el de
+   `GET /api/informe`, para que las dos pantallas no puedan contar cosas distintas.
+2. **El día y las horas locales los pone PostgreSQL.** `?dia=` por omisión es el del calendario
+   del centro (`site.timezone`), el mismo que entraría en `shift_date`; `horaLocal` es la hora
+   del centro. Un `?dia=` imposible (2026-02-30) contesta `400`, no un día vacío.
+3. **El sello se publica como está.** `estado` es `sellada` sólo si hay token en `seal`; si no,
+   `en_cola` con los intentos que lleva la cola. `sellado.activo` es `false` mientras no haya PSC
+   configurado, así que la pantalla dice «Sello de pruebas» y nunca «Sellada».
+
+Entran todos los trabajadores de la base, también los desactivados (`activo: false`): el portal
+es la lista de la base, y esconder a alguien escondería marcas que existen.
+
+`GET /api/informe` devuelve exactamente lo que `Informe::build()` da a la pantalla de `/informe`
+(`periodo`, `trabajadores` con sus `dias`, `totales`) más `incidencias_etiqueta`, que son las
+etiquetas en español de las incidencias publicadas por la pieza. El informe no se recalcula en
+otra capa: la pantalla `/admin/informe` pinta esos números tal cual.
 
 ## Lo que falta y dónde encaja
 

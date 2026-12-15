@@ -15,6 +15,7 @@ use OpenClockIn\Informe;
 use OpenClockIn\Instant;
 use OpenClockIn\LoginRejected;
 use OpenClockIn\PunchReader;
+use OpenClockIn\Portal;
 use OpenClockIn\Role;
 use OpenClockIn\Salud;
 use OpenClockIn\Session;
@@ -96,6 +97,8 @@ final class App
             $path === '/fichar' && $method === 'POST' => $this->fichar($request, $session),
             $path === '/fichar' => $this->ficharForm($request, $session),
             $path === '/api/estado' && $method === 'GET' => $this->estado($request, $session),
+            $path === '/api/admin/portal' && $method === 'GET' => $this->portal($request, $session),
+            $path === '/api/informe' && $method === 'GET' => $this->informeJson($request, $session),
             $path === '/', $path === '/panel' => $this->panel($session),
             $path === '/marcas' => $this->punches($request, $session),
             $path === '/admin/trabajadores' && $method === 'POST' => $this->createWorker($request, $session),
@@ -106,6 +109,7 @@ final class App
             $siteMatch => $this->toggleSite($request, $session, rawurldecode($siteAction[1]), $siteAction[2] === 'activar'),
             $passwordMatch => $this->resetPassword($request, $session, rawurldecode($passwordAction[1])),
             $path === '/salir' || $path === '/api/estado' || $path === '/informe' || $path === '/informe.csv'
+                || $path === '/api/admin/portal' || $path === '/api/informe'
                 || str_starts_with($path, '/admin/') => Response::html(
                 Views::message('Método no permitido', 'Esa dirección no acepta ese método.'),
                 405,
@@ -254,6 +258,62 @@ final class App
             $request->query('marca'),
             $request->query('duplicada') === '1',
         ));
+    }
+
+    /**
+     * El portal administrativo en JSON: trabajadores, estado del día y marcas con su sello.
+     *
+     * Es la misma información que pintan `/admin` y `/admin/turnos` en la interfaz Nuxt, que
+     * no habla con la base: pide, pinta y reenvía. Aquí no se calculan horas trabajadas —eso
+     * es `/api/informe`— para que las dos pantallas no puedan contar cosas distintas.
+     *
+     * Sin sesión contesta `401` y no un `303`: el que pregunta es un cliente JSON, y una
+     * redirección a un formulario de entrada no le sirve de nada.
+     */
+    private function portal(Request $request, Session $session): Response
+    {
+        $actor = $this->actor($session);
+        if ($actor === null) {
+            return Response::json(['error' => 'sesion', 'detalle' => 'Hace falta sesión para leer el portal.'], 401);
+        }
+        if (! $actor->role->mayReadOthersPunches()) {
+            return Response::json(['error' => 'permiso', 'detalle' => 'Sólo supervisor o administrador leen el portal.'], 403);
+        }
+
+        try {
+            $portal = (new Portal($this->pdo))->build($actor, $request->query('dia'), $request->query('centro'));
+        } catch (InvalidArgumentException $e) {
+            return Response::json(['error' => 'datos', 'detalle' => $e->getMessage()], 400);
+        }
+
+        return Response::json($portal);
+    }
+
+    /**
+     * El informe del periodo en JSON: lo mismo que sirve `/informe` en pantalla y `/informe.csv`
+     * en hoja de cálculo, con la forma que ya devuelve `Informe::build()` y las etiquetas de las
+     * incidencias que publica la propia pieza. La pantalla `/admin/informe` no reescribe ni una
+     * cifra: pinta esto.
+     *
+     * El alcance por rol lo decide el dominio (`Informe::alcance`): un trabajador sólo ve sus
+     * horas y pedir otro código es `403`, también por esta ruta.
+     */
+    private function informeJson(Request $request, Session $session): Response
+    {
+        $actor = $this->actor($session);
+        if ($actor === null) {
+            return Response::json(['error' => 'sesion', 'detalle' => 'Hace falta sesión para leer el informe.'], 401);
+        }
+
+        try {
+            $informe = $this->informeDelPeriodo($actor, $request);
+        } catch (AccessDenied $e) {
+            return Response::json(['error' => 'permiso', 'detalle' => $e->getMessage()], 403);
+        } catch (InvalidArgumentException $e) {
+            return Response::json(['error' => 'datos', 'detalle' => $e->getMessage()], 400);
+        }
+
+        return Response::json($informe + ['incidencias_etiqueta' => Informe::INCIDENCIA_ETIQUETA]);
     }
 
     private function panel(Session $session): Response
