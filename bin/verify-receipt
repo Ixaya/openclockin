@@ -1,0 +1,230 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * php bin/verify-receipt <paquete.json> [--cafile=PSC.pem] [--openssl=RUTA] [--json]
+ *
+ * Verifica un recibo descargado **sin base de datos y sin red**. Es lo que convierte «tenemos
+ * un token» en «tienes una constancia»: quien recibe el papel puede comprobarlo en su máquina,
+ * sin pedirnos nada. Por eso este comando no abre ninguna conexión —ni a PostgreSQL ni a
+ * Internet— y no importa `Db`.
+ *
+ * Qué comprueba (las mismas reglas que `bin/verify-chain`, sobre el paquete en vez de sobre la
+ * base):
+ *   1. el documento canónico es canónico y su SHA-256 es el `sha256` del recibo;
+ *   2. lo que el recibo muestra en claro (uid, tipo, origen, instante, día, persona y centro)
+ *      es lo que dice ese documento hasheado;
+ *   3. el `message_imprint` del sello es ese mismo hash y el token está íntegro;
+ *   4. `openssl ts -verify -token_in -digest` acepta el token con la CA del PSC;
+ *   5. la política, el `serialNumber` y el `genTime` del paquete son los que dice el token;
+ *   6. los refrendos sellan el token anterior;
+ *   7. las correcciones apuntan al hash vigente de la marca.
+ *
+ * Códigos de salida:
+ *   0  verificado, o «marca sin constancia» (el paquete dice la verdad y no hay sello)
+ *   1  algo no cuadra (un byte cambiado, un hash que no sale, un refrendo que sella otra cosa)
+ *   2  sin verificar: falta openssl o la CA del PSC, así que no se afirma nada del token
+ *   3  no se pudo leer el paquete, o el comando se usó mal
+ */
+
+use OpenClockIn\ChainVerifier;
+use OpenClockIn\EvidenceReceipt;
+use OpenClockIn\OpensslTimestamp;
+use OpenClockIn\PunchCanonicalizer;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$path = null;
+$caFile = null;
+$caOrigin = null;
+$openssl = null;
+$asJson = false;
+
+$arguments = array_slice($argv, 1);
+for ($index = 0; $index < count($arguments); $index++) {
+    $argument = $arguments[$index];
+
+    if ($argument === '--json') {
+        $asJson = true;
+    } elseif ($argument === '--cafile' || $argument === '--openssl') {
+        // Las dos formas: `--cafile ruta` y `--cafile=ruta`.
+        $value = $arguments[$index + 1] ?? null;
+        if ($value === null || str_starts_with($value, '--')) {
+            fwrite(STDERR, "falta el valor de {$argument}\n");
+            exit(3);
+        }
+        $index++;
+        if ($argument === '--cafile') {
+            $caFile = $value;
+            $caOrigin = '--cafile';
+        } else {
+            $openssl = $value;
+        }
+    } elseif (str_starts_with($argument, '--cafile=')) {
+        $caFile = substr($argument, 9);
+        $caOrigin = '--cafile';
+    } elseif (str_starts_with($argument, '--openssl=')) {
+        $openssl = substr($argument, 10);
+    } elseif ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/verify-receipt <paquete.json> [--cafile=PSC.pem] [--openssl=RUTA] [--json]\n"
+            . "\n"
+            . "Verifica un recibo de OpenClockIn sin base de datos y sin red.\n"
+            . "  --cafile=PSC.pem  certificado raíz del PSC (o OPENCLOCKIN_TSA_CAFILE)\n"
+            . "  --openssl=RUTA    binario de openssl (por defecto, el del PATH)\n"
+            . "  --json            salida para automatizar\n"
+            . "\n"
+            . "Sale 0 si verifica, 1 si algo no cuadra, 2 si no se puede afirmar (falta openssl o la CA)\n"
+            . "y 3 si el paquete no se puede leer.\n");
+        exit(0);
+    } elseif (str_starts_with($argument, '-')) {
+        fwrite(STDERR, "argumento desconocido: {$argument}\n");
+        exit(3);
+    } elseif ($path === null) {
+        $path = $argument;
+    } else {
+        fwrite(STDERR, "sobra un argumento: {$argument}\n");
+        exit(3);
+    }
+}
+
+if ($path === null) {
+    fwrite(STDERR, "uso: bin/verify-receipt <paquete.json> [--cafile=PSC.pem] [--openssl=RUTA] [--json]\n");
+    exit(3);
+}
+
+$caFile ??= trim((string) getenv('OPENCLOCKIN_TSA_CAFILE')) ?: null;
+if ($caFile !== null && $caOrigin === null) {
+    $caOrigin = 'OPENCLOCKIN_TSA_CAFILE';
+}
+$openssl ??= trim((string) getenv('OPENCLOCKIN_OPENSSL')) ?: 'openssl';
+
+try {
+    $receipt = EvidenceReceipt::fromFile($path);
+} catch (InvalidArgumentException $e) {
+    fwrite(STDERR, 'paquete ilegible: ' . $e->getMessage() . "\n");
+    exit(3);
+}
+
+$verifier = new ChainVerifier(null, new PunchCanonicalizer(), new OpensslTimestamp($openssl, $caFile));
+$report = $verifier->verifyDocument($receipt->document());
+$verdict = EvidenceReceipt::verdictOf($report);
+$exit = EvidenceReceipt::exitCodeOf($verdict);
+
+if ($asJson) {
+    fwrite(STDOUT, json_encode([
+        'format' => $receipt->format(),
+        'verdict' => $verdict,
+        'exit' => $exit,
+        // Este comando no abre conexiones: ni base, ni red.
+        'offline' => true,
+        'ca' => $caFile,
+        'ca_origin' => $caOrigin,
+        'receipt' => [
+            'punch_uid' => $report['uid'],
+            'kind' => $report['kind'],
+            'origin' => $report['origin'],
+            'occurred_at' => $report['occurred_at'],
+            'shift_date' => $report['shift_date'],
+            'worker_code' => $report['worker_code'],
+            'site_code' => $report['site_code'],
+            'sha256' => $report['record_hash'],
+        ],
+        'seal' => $report['seal'],
+        'seal_refreshes' => $report['seal_refreshes'],
+        'correction' => $report['correction'],
+        'checks' => $report['checks'],
+        'failures' => $report['failures'],
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+
+    exit($exit);
+}
+
+fwrite(STDOUT, "OpenClockIn · verificación del recibo (sin base de datos, sin red)\n\n");
+printf("paquete      %s\n", $receipt->format());
+printf("archivo      %s\n", $path);
+printf(
+    "CA del PSC   %s\n",
+    $caFile === null
+        ? '— (ninguna: el token quedará sin verificar)'
+        : sprintf('%s (%s)', $caFile, (string) $caOrigin),
+);
+printf(
+    "marca        %s  %s  %s@%s  día %s\n",
+    $report['uid'],
+    $report['kind'],
+    $report['worker_code'],
+    $report['site_code'],
+    $report['shift_date'],
+);
+
+// Las dos horas y qué acredita cada una: el sello prueba existencia desde `gen_time`, no que
+// la persona estuviera ahí a la hora marcada (V1-INSTALABLE.md §6.1).
+$attests = $receipt->attests();
+
+printf("ocurrió      %s\n", $report['occurred_at']);
+foreach (explode("\n", wordwrap($attests['occurred_at'] ?? EvidenceReceipt::ATTESTED['occurred_at'], 94, "\n", false)) as $line) {
+    printf("             %s\n", $line);
+}
+
+if ($report['seal'] !== null) {
+    /** @var array<string, mixed> $seal */
+    $seal = $report['seal'];
+    printf("sellada      %s\n", (string) $seal['gen_time']);
+    foreach (explode("\n", wordwrap($attests['gen_time'] ?? EvidenceReceipt::ATTESTED['gen_time'], 94, "\n", false)) as $line) {
+        printf("             %s\n", $line);
+    }
+    printf(
+        "constancia   política %s · serial %s · openssl: %s\n",
+        (string) $seal['policy_oid'],
+        (string) $seal['serial_number'],
+        (string) $seal['openssl'],
+    );
+    if (($seal['openssl'] ?? null) !== 'ok') {
+        printf("             %s\n", (string) $seal['openssl_detail']);
+    }
+} else {
+    fwrite(STDOUT, "sellada      —\n");
+    printf("             %s\n", 'la marca está registrada y no hay sello que comprometa su hash: este recibo no prueba existencia ante terceros');
+}
+
+fwrite(STDOUT, "\n");
+
+foreach ($report['checks'] as $check) {
+    printf("  %-22s %s  %s\n", $check['name'], $check['ok'] ? 'OK   ' : 'FALLA', $check['detail']);
+}
+
+foreach ($report['seal_refreshes'] as $refresh) {
+    printf("  %-22s %s  refrendo %s\n", 'refrendo', '—    ', (string) $refresh['uid']);
+}
+
+if ($report['correction'] !== null) {
+    printf(
+        "  %-22s %s  «%s» por %s → marca %s\n",
+        'corrección',
+        '—    ',
+        (string) $report['correction']['reason'],
+        (string) $report['correction']['author'],
+        (string) $report['correction']['replaces_uid'],
+    );
+}
+
+if ($report['failures'] !== []) {
+    fwrite(STDOUT, "\nFALLOS\n");
+    foreach ($report['failures'] as $failure) {
+        fwrite(STDOUT, '  - ' . $failure . "\n");
+    }
+}
+
+fwrite(STDOUT, "\nveredicto: " . $verdict);
+
+if ($verdict === EvidenceReceipt::UNVERIFIED) {
+    fwrite(STDOUT, ' — no se puede afirmar nada del token; pase la CA del PSC con --cafile y asegúrese de que openssl está instalado');
+} elseif ($verdict === EvidenceReceipt::WITHOUT_WITNESS) {
+    fwrite(STDOUT, ' — el documento cuadra y no hay constancia de tiempo que lo comprometa');
+}
+
+fwrite(STDOUT, "\n");
+
+exit($exit);
