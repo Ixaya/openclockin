@@ -3,11 +3,13 @@
 Free, open-source time clock for teams working under Mexican law. Every clock-in can be sealed with a
 **NOM-151-SCFI-2016** conservation receipt, so a shift can still be proven months later.
 
-> **Status: v1 in progress — the sealing core, the ledger and the clock-in web piece are merged.**
-> In `main` today: the RFC 3161 client (`TimeStampReq` builder, `TimeStampResp` and `TSTInfo` parsers,
-> tested against DER vectors produced by OpenSSL), the append-only punch ledger with its deterministic
-> canonicalization and chain verifier, and the clock-in web piece. Not yet: the sealing queue, reports and
-> the PSC integration. **Nothing here is installable as an end-user product yet.**
+> **Status: v1 — packaged, not yet tagged.** All the v1 pieces are merged: the HTTP layer with
+> sessions and roles, `POST /fichar` writing to the ledger with the database clock, the sealing
+> queue and the RFC 3161 transport, the period report with CSV, punch corrections, the Nuxt
+> interface on top of the PHP API, and the packaging in this repository
+> (`docker-compose.yml`, `Dockerfile`, `.env.example`). «Installable» is not declared here: it is
+> demonstrated by the third-party install trial, and the `v0.1.0` tag is issued only when that
+> trial passes. Until then, treat what is on `main` as the release candidate.
 
 ## What a NOM-151 seal does and does not do
 
@@ -74,11 +76,78 @@ Not here yet, by design: the scheduled re-stamping (refresh) extensions.
 
 ## Install and run
 
-Requirements: PHP 8.2 with `pdo_pgsql`, PostgreSQL 16 or newer, Composer.
+### The short way: four containers
+
+Requirements: Docker with Compose v2. Nothing else — PHP, Node and PostgreSQL live in the
+images.
+
+```sh
+git clone <this repo> openclockin && cd openclockin
+cp .env.example .env && chmod 0600 .env    # change the marked secrets
+docker compose up -d                       # builds and starts
+docker compose ps                          # wait until everything is (healthy)
+```
+
+What you get, and where:
+
+| Service | What it is | Reachable from outside? |
+|---|---|---|
+| `db` | PostgreSQL 17, data in the `openclockin-db-data` volume | no |
+| `php` | php-fpm with the HTTP layer (`public/index.php`) | no |
+| `nginx` | the only public door, on `${OPENCLOCKIN_PORT}` (8080 by default) | yes |
+| `web` | the Nuxt/Nitro interface (SSR) | no |
+
+The entry screen answers at `http://localhost:8080/entrar` and the health of the whole chain
+(nginx → php → db) at `http://localhost:8080/salud`. TLS is not included: put whichever
+reverse proxy you already run in front, and it must send `X-Forwarded-Proto: https` so the
+session cookie comes out `Secure`.
+
+The first administrator, once the stack is healthy:
+
+```sh
+docker compose exec -e OPENCLOCKIN_ADMIN_PASSWORD='<a long password>' php \
+    php bin/seed-admin --code=admin --name="Administración"
+```
+
+`bin/seed-admin` is idempotent: run it again and it says the account already exists and
+changes nothing. Then create the site and the people from `/admin/centros` and
+`/admin/trabajadores` with that account.
+
+The database is migrated by the `php` container on start (`deploy/php/bootstrap.php`): it
+waits for PostgreSQL, applies whatever migrations are missing and says so in
+`docker compose logs php`. Migrations already applied are skipped, each one runs in its own
+transaction, and the container's healthcheck fails while any migration is pending — so a
+`docker compose down && docker compose up` never applies half a migration.
+
+Data lives in the volume: `docker compose down` keeps it, `docker compose down -v` deletes
+it.
+
+### Sealing
+
+**Without a contracted PSC (Prestador de Servicios de Certificación) this installation
+works and records punches, but issues no valid time evidence.** Marks stay «en cola de
+sellado» and the screen says so; nothing pretends otherwise. The startup log says it too.
+
+With a PSC, put `OPENCLOCKIN_PSC_URL`, `OPENCLOCKIN_PSC_POLICY_OID` and
+`OPENCLOCKIN_PSC_CAFILE` in `.env`, plus `OPENCLOCKIN_TSA_CAFILE` for verification, and run
+the queue from a timer (once a minute):
+
+```sh
+docker compose exec php php bin/seal-worker --status
+docker compose exec php php bin/seal-worker
+```
+
+The queue is not a fifth container on purpose: whether it runs, how often, and on which
+schedule is a deployment decision, not something the package should impose.
+
+### The long way: without Docker
+
+Requirements: PHP 8.2 with `pdo_pgsql`, PostgreSQL 16 or newer, Composer, and — for the
+interface — Node 20 or newer.
 
 ```sh
 composer install
-export DATABASE_URL=postgres://user:pass@127.0.0.1:5432/openclockin
+export DATABASE_URL=postgres://usuario:CLAVE@127.0.0.1:5432/openclockin
 php bin/migrate status      # list migrations and whether they are applied
 php bin/migrate up          # create the schema
 php bin/migrate down --steps=1
@@ -114,7 +183,14 @@ evidence. Without a configured PSC the product says «en cola de sellado», neve
 
 ## Licence
 
-AGPL-3.0. This is a network service: whoever offers it to others has to publish their changes.
+AGPL-3.0 (`LICENSE` at the root). This is a network service: whoever offers it to others has
+to publish their changes.
+
+§13 is part of the packaging, not a formality: the interface carries a visible link to the
+source of the version being served (footer, every screen), and it is configurable —
+`OPENCLOCKIN_SOURCE_URL` for the PHP screens, `NUXT_PUBLIC_SOURCE_URL` for the Nuxt one. If
+you modified OpenClockIn, point both at **your** copy with your changes: that is what the
+licence asks of you, and the default value only points at the original repository.
 
 ## Name
 
