@@ -42,6 +42,12 @@ useHead({ title: 'Demo pública · OpenClockIn' })
         Las cuentas (<code class="mono">EMP-001</code>…<code class="mono">EMP-006</code>) y su
         contraseña pública están en <code class="mono">docs/DEMO.md</code> del repositorio.
       </p>
+
+      <p class="nota mt-3">
+        Y la de quien administra:
+        <NuxtLink to="/admin">panel administrativo</NuxtLink> — quién está fichado hoy, los turnos
+        del día y las horas por persona y periodo.
+      </p>
     </div>
   </main>
 </template>

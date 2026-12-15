@@ -32,6 +32,16 @@ function base(): string {
   return configurada.replace(/\/+$/, '')
 }
 
+/**
+ * La misma dirección, para los módulos que hablan con el API **sin un navegador detrás**: el
+ * portal administrativo entra con la cuenta de demostración del servidor, no con la sesión de
+ * quien mira. Se expone aquí y no se copia para que la dirección del API siga viviendo en un
+ * solo sitio.
+ */
+export function basePhp(): string {
+  return base()
+}
+
 export interface RespuestaPhp {
   estado: number
   /** `Location` sin interpretar, tal cual la mandó el API. */

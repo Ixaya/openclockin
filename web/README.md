@@ -61,6 +61,10 @@ mediciones en [`docs/VERIFICACION.md`](docs/VERIFICACION.md).
 | `/mis-marcas` | marcas del periodo con las correcciones y su motivo |
 | `/t/<centro>` | terminal fija del centro (identificación por PIN, pendiente en el API: ver límites) |
 | `/entrar` | entrada con código de acceso y contraseña; la sesión la emite el API |
+| `/admin` | portal administrativo: quién está fichado hoy y la hora de su última marca |
+| `/admin/turnos` | turnos del día, marca a marca, con el estado de cada sello |
+| `/admin/informe` | horas por persona y periodo, con sus días y sus incidencias; `?desde=&hasta=` |
+| `/admin/informe.csv` | el mismo informe en CSV, reenviado desde el API |
 
 ## Decisiones que se ven en el código
 

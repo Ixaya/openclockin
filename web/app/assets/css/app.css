@@ -384,6 +384,12 @@ a.boton-fichar {
   background: var(--ix-color-surface-sunken);
 }
 
+/* El mismo botón cuando es un enlace (la descarga del CSV): sin subrayado, que el borde ya
+   dice que es pulsable. */
+a.boton-secundario {
+  text-decoration: none;
+}
+
 .boton-secundario__texto {
   font-weight: var(--ix-weight-medium);
 }
@@ -775,6 +781,253 @@ a.boton-fichar {
 .mt-4 { margin-top: var(--ix-space-4); }
 .mt-5 { margin-top: var(--ix-space-5); }
 .mt-6 { margin-top: var(--ix-space-6); }
+
+/* ----------------------------------------------------------- portal admin */
+
+/* Toda la superficie administrativa cabe en una columna: a 375 px no hay una sola
+   tabla que empujar de lado, y por encima de 48rem los mismos renglones se reparten. */
+.portal {
+  display: grid;
+  max-width: 64rem;
+  gap: 0;
+}
+
+.nav-admin {
+  margin-top: var(--ix-space-4);
+}
+
+.nav-admin ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ix-space-2) var(--ix-space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.nav-admin a {
+  display: inline-flex;
+  min-height: var(--ix-tap-target);
+  align-items: center;
+  color: var(--ix-color-text-muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+
+.nav-admin a[aria-current='page'] {
+  color: var(--ix-color-text);
+  font-weight: var(--ix-weight-bold);
+  border-bottom-color: var(--ix-color-link);
+}
+
+.resumen-admin {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ix-space-1);
+  margin: 0;
+}
+
+.resumen-admin div {
+  min-width: 0;
+  padding: var(--ix-space-3);
+  background: var(--ix-color-surface-sunken);
+  border: var(--ix-border-hairline) solid var(--ix-color-rule);
+}
+
+.resumen-admin dt {
+  color: var(--ix-color-text-muted);
+  font-size: var(--ix-text-sm);
+}
+
+.resumen-admin dd {
+  margin: var(--ix-space-1) 0 0;
+  font-size: var(--ix-text-xl);
+  font-weight: var(--ix-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+.lista-admin,
+.lista-simple,
+.dias-admin,
+.turnos-admin,
+.informe-admin {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lista-admin {
+  display: grid;
+  gap: 0;
+}
+
+.fila-admin {
+  display: grid;
+  gap: var(--ix-space-1);
+  padding: var(--ix-space-3) 0;
+  border-bottom: var(--ix-border-hairline) solid var(--ix-color-rule);
+}
+
+.fila-admin__persona,
+.fila-admin__estado,
+.fila-admin__dato {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fila-admin__persona {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ix-space-2);
+}
+
+.fila-admin__nombre {
+  font-weight: var(--ix-weight-medium);
+}
+
+.fila-admin__codigo {
+  color: var(--ix-color-text-muted);
+  font-size: var(--ix-text-sm);
+}
+
+.etiqueta-estado--fuera {
+  color: var(--ix-color-text-muted);
+}
+
+.fila-admin__baja {
+  color: var(--ix-color-attention);
+  font-size: var(--ix-text-sm);
+}
+
+.lista-simple {
+  display: grid;
+  gap: var(--ix-space-2);
+  font-size: var(--ix-text-md);
+}
+
+.lista-simple li {
+  padding-bottom: var(--ix-space-2);
+  border-bottom: var(--ix-border-hairline) solid var(--ix-color-rule);
+  overflow-wrap: anywhere;
+}
+
+.turnos-admin,
+.informe-admin {
+  display: grid;
+  gap: var(--ix-space-4);
+  margin-top: var(--ix-space-5);
+}
+
+.turno-admin__nombre {
+  margin: 0;
+  font-size: var(--ix-text-xl);
+  overflow-wrap: anywhere;
+}
+
+.turno-admin__horas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ix-space-2) var(--ix-space-5);
+  margin: var(--ix-space-3) 0 0;
+  font-size: var(--ix-text-md);
+}
+
+.turno-admin__horas strong {
+  font-weight: var(--ix-weight-bold);
+}
+
+/* La fila de marca del panel: hora, tipo y sello, sin huella (aquí no se audita, se mira). */
+.marca-fila--admin {
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+}
+
+.informe-admin__total {
+  margin: 0;
+  font-size: var(--ix-text-xl);
+}
+
+.periodo-cabecera {
+  margin: 0;
+  font-size: var(--ix-text-md);
+  overflow-wrap: anywhere;
+}
+
+.form-periodo {
+  display: grid;
+  gap: var(--ix-space-3);
+  padding: var(--ix-space-4);
+  background: var(--ix-color-surface-sunken);
+  border: var(--ix-border-hairline) solid var(--ix-color-rule);
+}
+
+.form-periodo p {
+  margin: 0;
+}
+
+.form-periodo input {
+  width: 100%;
+  max-width: 100%;
+}
+
+.dias-admin {
+  display: grid;
+  gap: var(--ix-space-2);
+}
+
+.dia-admin {
+  display: grid;
+  gap: var(--ix-space-1);
+  padding: var(--ix-space-2) 0;
+  border-bottom: var(--ix-border-hairline) solid var(--ix-color-rule);
+}
+
+.dia-admin p {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.dia-admin__dia,
+.dia-admin__total {
+  font-weight: var(--ix-weight-medium);
+}
+
+.dia-admin__incidencias {
+  margin: 0;
+  padding-left: var(--ix-space-4);
+  color: var(--ix-color-attention);
+  font-size: var(--ix-text-sm);
+}
+
+@media (min-width: 40rem) {
+  .resumen-admin {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .form-periodo {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    align-items: end;
+  }
+}
+
+@media (min-width: 48rem) {
+  .fila-admin {
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.6fr);
+    align-items: baseline;
+    gap: var(--ix-space-3);
+  }
+
+  .dia-admin {
+    grid-template-columns: 8rem minmax(0, 1fr) 5rem;
+    align-items: baseline;
+  }
+
+  .dia-admin__incidencias {
+    grid-column: 2 / -1;
+  }
+}
 
 /* --------------------------------------------------------------- móvil */
 @media (max-width: 59.99rem) {

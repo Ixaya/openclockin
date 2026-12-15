@@ -146,6 +146,53 @@ Entrada con `codigo` + `contrasena` del API y cierre. `POST /salir` y `/t/<centr
 exigen CSRF. La cookie de sesión la emite el API (`oci_sesion`, `HttpOnly`, `SameSite=Lax`)
 y la interfaz se limita a reenviarla.
 
+## El portal administrativo (rutas de esta interfaz)
+
+Las tres pantallas del panel consumen dos rutas **de esta interfaz** —`/api/admin/portal` y
+`/api/admin/informe`— que reenvían al API de PHP y devuelven lo que él conteste. La forma de
+debajo es la del API (`docs/HTTP-API.md`, «Portal administrativo»); aquí no se recalcula nada.
+
+```ts
+// GET /api/admin/portal?dia=AAAA-MM-DD&centro=<code>  →  { portal } | { error }
+interface PortalApi {
+  servidor: { ahoraUtc: string; zona: string; dia: string }
+  dia: string
+  centro: { id: string; nombre: string; token: string } | null
+  sellado: { activo: boolean }
+  trabajadores: Array<{
+    codigo: string; nombre: string; activo: boolean
+    estado: 'en_turno' | 'sin_turno'
+    entrada: string | null      // HH:MM del centro
+    salida: string | null       // HH:MM del centro
+    enCurso: boolean
+    ultima: UltimaMarca | null
+    marcas: MarcaPortal[]       // las del día, en orden, con su sello
+  }>
+  totales: { trabajadores: number; enTurno: number; sinTurno: number; marcas: number }
+}
+
+// GET /api/admin/informe?desde&hasta[&periodo&centro&trabajador]  →  { informe } | { error }
+interface InformeApi {
+  periodo: { desde: string; hasta: string; preset: string; zona: string }
+  trabajadores: Array<{ codigo: string; nombre: string; hhmm: string; horas: string
+                        dias: DiaInforme[]; incidencias: number; … }>
+  totales: { trabajadores: number; dias: number; incidencias: number; segundos: number }
+  incidencias_etiqueta: Record<string, string>   // las etiquetas las publica el informe
+}
+
+// GET /admin/informe.csv?desde&hasta  →  el CSV del API, tal cual (UTF-8 con BOM, «;», coma)
+```
+
+**La identidad es del servidor, no del navegador.** El portal del demo es público por decisión
+del dueño (`DEMO-EN-LINEA-V1.md` §1), así que la interfaz entra en el API con la cuenta de
+demostración (`admin-demo`, `server/utils/admin-demo.ts`) y guarda en memoria del proceso la
+cookie que el API emitió. No hay usuario inventado por Nuxt: si esa cuenta no existe, las
+pantallas dicen que no hay identidad de administrador en esa instalación.
+
+**Lo que la interfaz no hace con estas rutas:** ni sumar horas, ni decidir el día, ni completar
+los días sin marca, ni traducir `en_cola` a «Sellada». `enCurso`, `hhmm` y `estado` del sello
+viajan ya decididos por el API.
+
 ## Lo que falta decidir con `backend-dev`
 
 La forma canónica del hash **ya no está pendiente**: es la v1 del libro (§Reglas.3,

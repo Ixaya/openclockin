@@ -35,6 +35,7 @@ const esTerminal = computed(() => ruta.path.startsWith('/t/'))
         <nav v-if="!esTerminal" class="barra__nav" aria-label="Principal">
           <NuxtLink to="/fichar">Fichar</NuxtLink>
           <NuxtLink to="/mis-marcas">Mis marcas</NuxtLink>
+          <NuxtLink to="/admin">Panel</NuxtLink>
           <NuxtLink to="/entrar">Entrar</NuxtLink>
         </nav>
       </div>

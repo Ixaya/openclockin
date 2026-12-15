@@ -47,6 +47,8 @@ export default defineNuxtConfig({
     routeRules: {
       '/fichar': { headers: { 'cache-control': 'no-store' } },
       '/t/**': { headers: { 'cache-control': 'no-store' } },
+      // El portal administrativo enseña el día de hoy: tampoco se guarda.
+      '/admin/**': { headers: { 'cache-control': 'no-store' } },
       '/api/**': { headers: { 'cache-control': 'no-store' } }
     }
   },
