@@ -11,6 +11,7 @@ use OpenClockIn\Auth;
 use OpenClockIn\Estado;
 use OpenClockIn\Fichaje;
 use OpenClockIn\FichajeRechazado;
+use OpenClockIn\Informe;
 use OpenClockIn\Instant;
 use OpenClockIn\LoginRejected;
 use OpenClockIn\PunchReader;
@@ -82,6 +83,8 @@ final class App
             $path === '/entrar' && $method === 'POST' => $this->login($request, $session),
             $path === '/entrar' => $this->loginForm($request, $session),
             $path === '/salir' && $method === 'POST' => $this->logout($request, $session),
+            $path === '/informe' && $method === 'GET' => $this->informe($request, $session),
+            $path === '/informe.csv' && $method === 'GET' => $this->informeCsv($request, $session),
             $path === '/fichar' && $method === 'POST' => $this->fichar($request, $session),
             $path === '/fichar' => $this->ficharForm($request, $session),
             $path === '/api/estado' && $method === 'GET' => $this->estado($request, $session),
@@ -94,8 +97,9 @@ final class App
             $workerMatch => $this->toggleWorker($request, $session, rawurldecode($workerAction[1]), $workerAction[2] === 'activar'),
             $siteMatch => $this->toggleSite($request, $session, rawurldecode($siteAction[1]), $siteAction[2] === 'activar'),
             $passwordMatch => $this->resetPassword($request, $session, rawurldecode($passwordAction[1])),
-            $path === '/salir' || $path === '/api/estado' || str_starts_with($path, '/admin/') => Response::html(
-                Views::message('Método no permitido', 'Esa dirección sólo acepta el envío de su formulario.'),
+            $path === '/salir' || $path === '/api/estado' || $path === '/informe' || $path === '/informe.csv'
+                || str_starts_with($path, '/admin/') => Response::html(
+                Views::message('Método no permitido', 'Esa dirección no acepta ese método.'),
                 405,
             ),
             default => Response::html(Views::message('No encontrado', 'Esa dirección no existe.'), 404),
@@ -271,6 +275,75 @@ final class App
             $request->query('error'),
             $request->query('motivo'),
         ));
+    }
+
+    /**
+     * El informe del periodo, en pantalla.
+     *
+     * Es una consulta: no cambia nada y no necesita `_csrf` (el `_csrf` protege lo que
+     * escribe). Lo que sí exige es sesión, y el alcance lo decide el dominio: un trabajador
+     * sólo ve sus horas y pedir otro código es un 403.
+     */
+    private function informe(Request $request, Session $session): Response
+    {
+        $actor = $this->actor($session);
+        if ($actor === null) {
+            return $this->sessionExpired();
+        }
+
+        try {
+            $informe = $this->informeDelPeriodo($actor, $request);
+        } catch (InvalidArgumentException $e) {
+            return Response::html(Views::message('Informe de horas', $e->getMessage()), 400);
+        }
+
+        return Response::html(Views::informe(
+            $actor,
+            $informe,
+            (new Staff($this->pdo))->sites(),
+            $session->csrfToken(),
+            $request->query('centro'),
+            $request->query('trabajador'),
+        ));
+    }
+
+    /**
+     * El mismo informe, en CSV. Las cabeceras de formato (separador `;`, decimales con coma)
+     * están declaradas en `docs/HTTP-API.md` y en la propia pantalla.
+     */
+    private function informeCsv(Request $request, Session $session): Response
+    {
+        $actor = $this->actor($session);
+        if ($actor === null) {
+            return $this->sessionExpired();
+        }
+
+        try {
+            $informe = $this->informeDelPeriodo($actor, $request);
+        } catch (InvalidArgumentException $e) {
+            return Response::html(Views::message('Informe de horas', $e->getMessage()), 400);
+        }
+
+        $periodo = is_array($informe['periodo'] ?? null) ? $informe['periodo'] : [];
+
+        return Response::csv(
+            Informe::csv($informe),
+            sprintf('informe-%s_%s.csv', (string) ($periodo['desde'] ?? ''), (string) ($periodo['hasta'] ?? '')),
+        );
+    }
+
+    /** @return array<string, mixed> */
+    private function informeDelPeriodo(Actor $actor, Request $request): array
+    {
+        $informe = new Informe($this->pdo);
+        $periodo = $informe->periodo(
+            $request->query('periodo'),
+            $request->query('desde'),
+            $request->query('hasta'),
+            $request->query('centro'),
+        );
+
+        return $informe->build($actor, $periodo, $request->query('centro'), $request->query('trabajador'));
     }
 
     private function workers(Request $request, Session $session): Response
