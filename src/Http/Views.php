@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenClockIn\Http;
 
 use OpenClockIn\Actor;
+use OpenClockIn\Uuid;
 
 /**
  * HTML que sirve PHP, sin motor de plantillas: seis pantallas y un layout.
@@ -27,6 +28,10 @@ final class Views
         'existe' => 'Ese código ya está dado de alta.',
         'alta' => 'Alta hecha.',
         'cambio' => 'Contraseña restablecida. Las sesiones abiertas de esa cuenta se cerraron.',
+        'tipo' => 'Ese tipo de marca no existe.',
+        'centro' => 'No se pudo decidir el centro de trabajo de la marca: falta o no está disponible.',
+        'idem' => 'El formulario llegó sin una clave de envío válida. Vuelve a cargar la página y reintenta.',
+        'sinpersona' => 'Esta cuenta no representa a una persona que fiche.',
     ];
 
     private const TIPOS = [
@@ -57,6 +62,94 @@ final class Views
             . '</section>';
 
         return self::layout('Entrar', $content, null, $csrf);
+    }
+
+    /**
+     * Página de fichaje sin JavaScript: la misma información que `/api/estado`, servida
+     * como HTML. Es el camino que funciona sin la interfaz Nuxt; con ella en marcha, la
+     * pantalla es la de Nuxt.
+     *
+     * @param array<string, mixed> $estado
+     */
+    public static function fichar(Actor $actor, array $estado, string $csrf, string $error = ''): string
+    {
+        $servidor = is_array($estado['servidor'] ?? null) ? $estado['servidor'] : [];
+        $centro = is_array($estado['centro'] ?? null) ? $estado['centro'] : null;
+
+        $content = '<section><h1>Fichar</h1>' . self::aviso($error)
+            . '<p class="nota">Hora del servidor: <strong>' . self::e((string) ($servidor['ahoraUtc'] ?? '')) . '</strong>'
+            . ' · Día de trabajo en ' . self::e((string) ($servidor['zona'] ?? '')) . ': '
+            . self::e((string) ($servidor['dia'] ?? ''))
+            . ($centro === null ? '' : ' · Centro: ' . self::e((string) ($centro['nombre'] ?? '')))
+            . '</p>';
+
+        $confirmacion = is_array($estado['confirmacion'] ?? null) ? $estado['confirmacion'] : null;
+        if ($confirmacion !== null) {
+            $marca = is_array($confirmacion['marca'] ?? null) ? $confirmacion['marca'] : [];
+            $sello = is_array($marca['sello'] ?? null) ? $marca['sello'] : [];
+            $content .= '<p class="aviso" role="status"><strong>Marca registrada</strong>: '
+                . self::e((string) ($marca['etiqueta'] ?? '')) . ' a las '
+                . self::e((string) ($marca['servidorUtc'] ?? '')) . ' (UTC).'
+                . ($confirmacion['duplicada'] ?? false
+                    ? ' Este envío ya estaba registrado: no se creó otra marca.'
+                    : '')
+                . '</p>'
+                . '<p class="nota">Constancia: '
+                . (($sello['estado'] ?? '') === 'sellada' ? 'con constancia de tiempo' : 'en cola de sellado')
+                . ' · hash ' . self::e(substr((string) ($marca['hash'] ?? ''), 0, 16)) . '…</p>';
+        }
+
+        $turno = is_array($estado['turno'] ?? null) ? $estado['turno'] : null;
+        if ($turno !== null) {
+            $content .= '<p class="nota">Turno abierto desde '
+                . self::e((string) ($turno['inicioUtc'] ?? '')) . ' · trabajado '
+                . self::e((string) intdiv((int) ($turno['trabajadoSeg'] ?? 0), 60)) . ' min'
+                . (($turno['enComida'] ?? false) ? ' · en comida' : '')
+                . (($turno['enPausa'] ?? false) ? ' · en pausa' : '')
+                . '</p>';
+        }
+
+        $acciones = is_array($estado['acciones'] ?? null) ? $estado['acciones'] : [];
+        $principal = is_array($acciones['principal'] ?? null) ? $acciones['principal'] : null;
+        $secundarias = is_array($acciones['secundarias'] ?? null) ? $acciones['secundarias'] : [];
+
+        if ($principal === null) {
+            $content .= '<p class="nota">Esta cuenta no tiene acciones de fichaje.</p>';
+        } else {
+            $content .= self::formFichaje($principal, $csrf, $centro);
+            foreach ($secundarias as $accion) {
+                if (is_array($accion)) {
+                    $content .= self::formFichaje($accion, $csrf, $centro);
+                }
+            }
+        }
+
+        $content .= '<p class="nota">La hora la pone el servidor: la de tu dispositivo no decide nada '
+            . 'y el envío repetido no crea otra marca.</p>'
+            . '</section>';
+
+        return self::layout('Fichar', $content, $actor, $csrf);
+    }
+
+    /**
+     * Un botón de fichaje con su propio `_idem`: dos botones de la misma pantalla no son
+     * el mismo envío, así que no pueden compartir clave.
+     *
+     * @param array<string, mixed> $accion
+     * @param array<string, mixed>|null $centro
+     */
+    private static function formFichaje(array $accion, string $csrf, ?array $centro): string
+    {
+        return '<form method="post" action="/fichar">'
+            . self::csrf($csrf)
+            . '<input type="hidden" name="_idem" value="' . self::e(Uuid::v4()) . '">'
+            . '<input type="hidden" name="tipo" value="' . self::e((string) ($accion['tipo'] ?? '')) . '">'
+            . ($centro === null
+                ? ''
+                : '<input type="hidden" name="centro" value="' . self::e((string) ($centro['token'] ?? '')) . '">')
+            . '<button type="submit">' . self::e((string) ($accion['etiqueta'] ?? 'Fichar')) . '</button>'
+            . '<span class="nota"> ' . self::e((string) ($accion['detalle'] ?? '')) . '</span>'
+            . '</form>';
     }
 
     /** @param list<array{uid: string, worker_code: string, kind: string, occurred_at: string, origin: string, sealed: bool}> $punches */
@@ -239,6 +332,7 @@ final class Views
             $nav = '<nav><strong>' . self::e($actor->code) . '</strong>'
                 . ' <span class="rol">' . self::e($actor->role->value) . '</span>'
                 . ' <a href="/panel">Panel</a>'
+                . ($actor->workerCode === null ? '' : ' <a href="/fichar">Fichar</a>')
                 . ' <a href="/marcas">Marcas</a>'
                 . ($actor->canAdminister()
                     ? ' <a href="/admin/trabajadores">Personas</a> <a href="/admin/centros">Centros</a>'

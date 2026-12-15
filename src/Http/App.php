@@ -8,11 +8,16 @@ use InvalidArgumentException;
 use OpenClockIn\AccessDenied;
 use OpenClockIn\Actor;
 use OpenClockIn\Auth;
+use OpenClockIn\Estado;
+use OpenClockIn\Fichaje;
+use OpenClockIn\FichajeRechazado;
+use OpenClockIn\Instant;
 use OpenClockIn\LoginRejected;
 use OpenClockIn\PunchReader;
 use OpenClockIn\Role;
 use OpenClockIn\Session;
 use OpenClockIn\Staff;
+use OpenClockIn\TipoMarca;
 use PDO;
 use PDOException;
 use Throwable;
@@ -77,6 +82,9 @@ final class App
             $path === '/entrar' && $method === 'POST' => $this->login($request, $session),
             $path === '/entrar' => $this->loginForm($request, $session),
             $path === '/salir' && $method === 'POST' => $this->logout($request, $session),
+            $path === '/fichar' && $method === 'POST' => $this->fichar($request, $session),
+            $path === '/fichar' => $this->ficharForm($request, $session),
+            $path === '/api/estado' && $method === 'GET' => $this->estado($request, $session),
             $path === '/', $path === '/panel' => $this->panel($session),
             $path === '/marcas' => $this->punches($request, $session),
             $path === '/admin/trabajadores' && $method === 'POST' => $this->createWorker($request, $session),
@@ -86,7 +94,7 @@ final class App
             $workerMatch => $this->toggleWorker($request, $session, rawurldecode($workerAction[1]), $workerAction[2] === 'activar'),
             $siteMatch => $this->toggleSite($request, $session, rawurldecode($siteAction[1]), $siteAction[2] === 'activar'),
             $passwordMatch => $this->resetPassword($request, $session, rawurldecode($passwordAction[1])),
-            $path === '/salir' || str_starts_with($path, '/admin/') => Response::html(
+            $path === '/salir' || $path === '/api/estado' || str_starts_with($path, '/admin/') => Response::html(
                 Views::message('Método no permitido', 'Esa dirección sólo acepta el envío de su formulario.'),
                 405,
             ),
@@ -151,6 +159,79 @@ final class App
         $session->logout();
 
         return Response::redirect('/entrar')->withHeader('Set-Cookie', self::clearedCookie($request->secure));
+    }
+
+    /**
+     * El formulario de fichaje. Es el camino que funciona sin JavaScript: el navegador
+     * envía el formulario, aquí se escribe en el libro y se contesta con un `303` a la
+     * confirmación, para que un F5 no mande el envío otra vez.
+     */
+    private function fichar(Request $request, Session $session): Response
+    {
+        $actor = $this->actor($session);
+        if ($actor === null) {
+            return Response::redirect('/entrar?motivo=sesion');
+        }
+        if (! $session->csrfIsValid($request->post('_csrf'))) {
+            return Response::redirect('/fichar?error=csrf');
+        }
+        if (TipoMarca::kindOf(trim($request->post('tipo'))) === null) {
+            return Response::redirect('/fichar?error=tipo');
+        }
+
+        try {
+            $result = (new Fichaje($this->pdo))->registrar(
+                $actor,
+                $request->post('tipo'),
+                $request->post('_idem'),
+                $request->post('centro'),
+            );
+        } catch (FichajeRechazado $e) {
+            return Response::redirect('/fichar?error=' . $e->reason);
+        }
+
+        return Response::redirect(
+            '/fichar?marca=' . rawurlencode($result['uid']) . ($result['duplicada'] ? '&duplicada=1' : '')
+        );
+    }
+
+    /**
+     * Página de fichaje que sirve PHP cuando el formulario no viene de la interfaz Nuxt.
+     * La interfaz de producto es Nuxt y habla con `/api/estado`; esto es la misma cosa sin
+     * JavaScript, para que una instalación sin Node se pueda usar.
+     */
+    private function ficharForm(Request $request, Session $session): Response
+    {
+        $actor = $this->actor($session);
+        if ($actor === null) {
+            return Response::redirect('/entrar?motivo=sesion');
+        }
+
+        $estado = (new Estado($this->pdo))->build(
+            $actor,
+            $session->csrfToken(),
+            $request->query('centro'),
+            $request->query('marca'),
+            $request->query('duplicada') === '1',
+        );
+
+        return Response::html(Views::fichar($actor, $estado, $session->csrfToken(), $request->query('error')));
+    }
+
+    /**
+     * Todo lo que pinta una pantalla, en una petición: el contrato es el de
+     * `web/docs/API-CONTRACT.md`. La hora del servidor viaja además en la cabecera de
+     * todas las respuestas, no sólo en el cuerpo de esta.
+     */
+    private function estado(Request $request, Session $session): Response
+    {
+        return Response::json((new Estado($this->pdo))->build(
+            $this->actor($session),
+            $session->csrfToken(),
+            $request->query('centro'),
+            $request->query('marca'),
+            $request->query('duplicada') === '1',
+        ));
     }
 
     private function panel(Session $session): Response
@@ -380,10 +461,9 @@ final class App
     private function serverInstant(): string
     {
         if ($this->serverInstant === null) {
-            $statement = $this->pdo->query(
-                'SELECT to_char(now() AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\')'
-            );
-            $this->serverInstant = (string) $statement->fetchColumn();
+            // La hora es la de PostgreSQL, en UTC y con microsegundos: es la misma que
+            // decide la hora de una marca, no la del proceso web.
+            $this->serverInstant = Instant::toCanonical(Instant::serverClock($this->pdo)['instant']);
         }
 
         return $this->serverInstant;
