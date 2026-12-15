@@ -77,8 +77,8 @@ foreach ($report['punches'] as $punch) {
     if ($punch['seal'] !== null) {
         printf(
             "  %-22s %s  serial=%s política=%s genTime=%s\n",
-            'sello',
-            'OK  ',
+            'sello (columnas)',
+            '—   ',
             $punch['seal']['serial_number'],
             $punch['seal']['policy_oid'],
             $punch['seal']['gen_time'],
@@ -88,7 +88,7 @@ foreach ($report['punches'] as $punch) {
     }
 
     foreach ($punch['seal_refreshes'] as $refresh) {
-        printf("  %-22s %s  refrendo %s\n", 'refrendo', 'OK  ', $refresh['uid']);
+        printf("  %-22s %s  refrendo %s\n", 'refrendo', '—   ', $refresh['uid']);
     }
 
     if ($punch['correction'] !== null) {
