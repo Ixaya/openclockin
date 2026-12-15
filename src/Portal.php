@@ -18,8 +18,11 @@ use PDO;
  *
  *  · `entrada`: la primera marca `in` vigente del día.
  *  · `salida`: la última marca `out` vigente del día.
- *  · `enCurso`: hay entrada y todavía no hay salida — exactamente la condición con la que el
- *    informe declara `jornada_incompleta`, para que las dos pantallas no puedan discrepar.
+ *  · `enCurso`: el día termina con el tramo abierto —la última marca de entrada o salida es
+ *    una entrada—, que es exactamente la condición con la que el informe cierra ese día con
+ *    `jornada_incompleta`, para que las dos pantallas no puedan discrepar. Nótese que **no**
+ *    es «hay entrada y no hay salida»: quien sale a las 12:00 y vuelve a las 13:00 tiene
+ *    salida y está en turno.
  *
  * Lo que sí se decide aquí:
  *  · **El día.** Por omisión, el del calendario del centro, que lo da PostgreSQL
@@ -126,16 +129,24 @@ final class Portal
             $delDia = $marcas[$trabajador['codigo']] ?? [];
             $entrada = null;
             $salida = null;
+            // El estado del tramo, marca a marca: sólo `in` lo abre y sólo `out` lo cierra, igual
+            // que el autómata de `Informe::dia()`. Las pausas no lo cambian, así que con la
+            // última entrada o salida del día basta para saber cómo termina.
+            $abierto = false;
             foreach ($delDia as $marca) {
-                if ($marca['tipo'] === 'entrada' && $entrada === null) {
-                    $entrada = $marca['horaLocal'];
+                if ($marca['tipo'] === 'entrada') {
+                    $entrada ??= $marca['horaLocal'];
+                    $abierto = true;
+
+                    continue;
                 }
                 if ($marca['tipo'] === 'salida') {
                     $salida = $marca['horaLocal'];
+                    $abierto = false;
                 }
             }
 
-            $enCurso = $entrada !== null && $salida === null;
+            $enCurso = $abierto;
             if ($enCurso) {
                 $enTurno++;
             }
