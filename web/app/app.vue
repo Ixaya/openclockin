@@ -31,8 +31,8 @@ const esTerminal = computed(() => ruta.path.startsWith('/t/'))
     <footer class="pie">
       <div class="contenedor">
         <p>
-          OpenClockIn · AGPL-3.0 · Software libre de Ixaya · Sin PSC contratado no hay constancia
-          válida.
+          OpenClockIn · AGPL-3.0 · Software libre de Ixaya · Sin un PSC contratado no se emite
+          constancia de tiempo.
         </p>
       </div>
     </footer>

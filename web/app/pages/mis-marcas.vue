@@ -1,15 +1,24 @@
 <script setup lang="ts">
 /**
- * Las marcas del trabajador en el periodo, con las correcciones a la vista y su
- * motivo. Sirve para lo que sirve un checador: poder demostrar qué pasó.
+ * Las marcas del trabajador en el periodo, con las correcciones a la vista y su motivo.
+ * Sirve para lo que sirve un checador: poder demostrar qué pasó.
+ *
+ * Las marcas, sus huellas y su estado de sello vienen del libro por el API; aquí no se
+ * calcula ni se completa ninguna.
  */
-import type { CorreccionApi, EstadoApi } from '~~/server/utils/estado'
+import type { Correccion, EstadoApi, ProblemaApi } from '~~/server/utils/contrato'
 import { diaLargo, llaveDia } from '~/utils/formato'
 
-const traer = useRequestFetch()
-const { data: estado } = await useAsyncData('mis-marcas', () => traer<EstadoApi>('/api/estado'))
+const { data: resultado } = await useEstadoPhp('mis-marcas')
 
-if (!estado.value?.trabajador) {
+const estado = computed<EstadoApi | null>(() =>
+  resultado.value && 'estado' in resultado.value ? resultado.value.estado : null
+)
+const problema = computed<ProblemaApi | null>(() =>
+  resultado.value && 'error' in resultado.value ? resultado.value.error : null
+)
+
+if (estado.value && !estado.value.trabajador) {
   await navigateTo('/entrar?motivo=sesion', { redirectCode: 302 })
 }
 
@@ -18,7 +27,7 @@ const periodo = computed(() => estado.value?.periodo ?? [])
 
 /** Las correcciones cuelgan de la marca que corrigen, no viven sueltas. */
 const correccionesPorMarca = computed(() => {
-  const mapa = new Map<string, CorreccionApi[]>()
+  const mapa = new Map<string, Correccion[]>()
   for (const m of periodo.value) {
     if (!m.corrigeA) continue
     const lista = mapa.get(m.corrigeA) ?? []
@@ -31,7 +40,7 @@ const correccionesPorMarca = computed(() => {
 const visibles = computed(() => periodo.value.filter((m) => !m.corrigeA))
 
 const dias = computed(() => {
-  const grupos: { llave: string; marcas: CorreccionApi[] }[] = []
+  const grupos: { llave: string; marcas: Correccion[] }[] = []
   for (const m of visibles.value) {
     const llave = llaveDia(m.servidorUtc, zona.value)
     const ultimo = grupos[grupos.length - 1]
@@ -85,4 +94,6 @@ useHead({ title: 'Mis marcas · OpenClockIn' })
       <NuxtLink to="/fichar">Volver a fichar</NuxtLink>
     </p>
   </main>
+
+  <ProblemaApi v-else-if="problema" :problema="problema" />
 </template>

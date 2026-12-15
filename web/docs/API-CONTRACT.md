@@ -1,9 +1,15 @@
 # Contrato que consume la interfaz de fichaje
 
-Lo que la interfaz necesita del servidor. Aquí está implementado como **adaptador de
-referencia** en Nitro (`server/`), en memoria. La versión de producto es PHP 8.2 +
-PostgreSQL (`feat/punch-ledger`, aprobada en el commit `a68f39e`); esta lista es la que
-tiene que cumplir para que la pantalla funcione sin tocarla.
+Lo que la interfaz necesita del servidor. **Lo sirve el API PHP 8.2 + PostgreSQL del
+producto** (`public/index.php` + `src/Http/`, el libro de `feat/punch-ledger` en `a68f39e`);
+la interfaz Nuxt sólo pinta y reenvía: no guarda estado, no decide la hora y no habla con
+PostgreSQL. Esta lista es la que el API tiene que cumplir para que la pantalla funcione sin
+tocarla.
+
+El documento que entra en el hash **no** se define aquí: es la v1 del libro
+(`src/PunchCanonicalizer.php`, `docs/EVIDENCE.md` §3). En la interfaz queda una copia de
+referencia en `server/utils/dominio.ts`, y `tests/canonico.test.mjs` la ancla al vector del
+libro para que se note el día que se separen.
 
 ## Formas
 
@@ -58,8 +64,9 @@ interface Estado {
 Todo lo que pinta una pantalla, en una petición. `marca` pide además la confirmación de
 esa marca (sólo si es del trabajador identificado). `centro` resuelve el terminal.
 
-- Cabecera `x-hora-del-servidor: <ISO>` en **todas** las respuestas (la pone
-  `server/middleware/reloj.ts`). Es la prueba de que la hora que se pinta es del servidor.
+- Cabecera `x-hora-del-servidor: <ISO>` en **todas** las respuestas: la pone el API con
+  `now()` de PostgreSQL y la interfaz la reenvía sin tocarla. Es la prueba de que la hora
+  que se pinta es del servidor.
 - `cache-control: no-store`.
 - `formulario` se emite **también sin identidad**: el teclado del terminal necesita su
   token CSRF antes de saber quién es.
@@ -80,8 +87,8 @@ esa marca (sólo si es del trabajador identificado). `centro` resuelve el termin
 
 Reglas del servidor, no de la interfaz:
 
-1. La hora la pone el servidor (`new Date()` en el adaptador; `now()` de PostgreSQL en
-   producción). Nunca llega del formulario.
+1. La hora la pone el servidor (`now()` de PostgreSQL, una sola consulta por escritura).
+   Nunca llega del formulario: mandarla no cambia nada.
 2. Una corrección no edita ni borra: es otra marca con `corrigeA`, `autor` y `motivo`.
 3. `hash` es el **SHA-256 del documento canónico v1** del registro, no una forma
    propia de la interfaz. La especificación es del ledger aprobado
@@ -115,9 +122,10 @@ Reglas del servidor, no de la interfaz:
      documento, `openclockin/correction/v1` (`supersedes_hash` es el eslabón con lo
      corregido).
 
-   El adaptador replica ese documento en `server/utils/dominio.ts`
-   (`registroCanonico()`) y `tests/canonico.test.mjs` lo ancla a un vector fijo del
-   ledger: el hex esperado está escrito en la prueba.
+   El hash lo calcula el libro al escribir (`Ledger::appendPunch()`). En la interfaz queda
+   una copia de referencia del documento en `server/utils/dominio.ts` (`registroCanonico()`)
+   y `tests/canonico.test.mjs` la ancla a un vector fijo del libro: el hex esperado está
+   escrito en la prueba, no calculado a partir de la copia.
 4. Si el PSC no responde: la marca se guarda con `sello.estado = 'en_cola'`. La interfaz
    sólo dice «Sellada» con `estado = 'sellada'`.
 
@@ -128,20 +136,32 @@ ese centro. 5 fallos por IP y centro bloquean 5 minutos. La identificación dura
 minutos (`oci_terminal_<centro>`), no deja sesión abierta, y una sesión web en el mismo
 navegador no sirve en el terminal.
 
+**Estado medido (15-dic-2026): el API todavía no sirve estas dos rutas.** La pantalla del
+terminal las reenvía y, al recibir `404`, lo dice y no identifica a nadie. Está en «Lo que
+falta» al final de este documento.
+
 ### `POST /entrar`, `POST /salir`, `POST /t/<centro>/salir`
 
-Selector de demostración y cierre. `POST /salir` y `/t/<centro>/salir` exigen CSRF.
+Entrada con `codigo` + `contrasena` del API y cierre. `POST /salir` y `/t/<centro>/salir`
+exigen CSRF. La cookie de sesión la emite el API (`oci_sesion`, `HttpOnly`, `SameSite=Lax`)
+y la interfaz se limita a reenviarla.
 
 ## Lo que falta decidir con `backend-dev`
 
-La forma canónica del hash **ya no está pendiente**: es la v1 del ledger (§Reglas.3,
-`feat/punch-ledger` en `a68f39e`). Lo que sigue abierto entre esta interfaz y el backend:
+La forma canónica del hash **ya no está pendiente**: es la v1 del libro (§Reglas.3,
+`feat/punch-ledger` en `a68f39e`). Lo que sigue abierto entre esta interfaz y el API:
 
-- **Autorización**: este adaptador confía en la cookie de sesión. En producción el rol
-  (trabajador / supervisor / administrador) lo pone el backend PHP.
-- **Periodo**: aquí se sirven las últimas 40 marcas. El filtro por fechas y la paginación
-  son del backend.
-- **Cola de sellado**: aquí es síncrona y simulada. El refrendo (A.4.2.f) y el reintento
-  real son del backend.
-- **`openclockin.org` / PSC**: fuera de esta tarjeta; sin PSC contratado no hay
-  constancia válida y la interfaz lo dice en la confirmación.
+- **Terminal por PIN**: el contrato lo pide (§`POST /t/<centro>/identificar` y
+  `/t/<centro>/fichar`) y el API todavía no lo sirve. La pantalla del terminal reenvía el
+  formulario y, mientras el API conteste `404`, dice que no hay identificación disponible y
+  no identifica a nadie: esta capa no conoce PINs ni personas.
+- **Autorización**: el rol (trabajador / supervisor / administrador) lo pone el API y lo
+  relee de la base en cada petición; la interfaz no decide a qué tiene derecho nadie.
+- **Periodo**: el API sirve las últimas 40 marcas del trabajador. El filtro por fechas y la
+  paginación son suyos.
+- **Cola de sellado**: el API devuelve hoy `sellado.activo = false` e `intentos = 0` porque
+  no hay transporte al PSC. El refrendo (A.4.2.f) y el reintento real son de otra pieza; la
+  interfaz sólo refleja `sellada` / `en_cola`.
+- **`openclockin.org` / PSC**: fuera de esta tarjeta. Sin un PSC contratado no se emite
+  constancia de tiempo. OpenClockIn entrega el mecanismo: pide el sello a tu PSC y lo
+  verifica. El contrato con el PSC es de cada centro de trabajo.

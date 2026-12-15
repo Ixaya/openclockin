@@ -1,50 +1,27 @@
 /**
- * Identificación en el terminal fijo: PIN o tarjeta del centro de trabajo.
- * No hay sesión permanente: la cookie dura 2 minutos y caduca sola.
+ * Identificación en el terminal fijo: PIN o tarjeta del centro.
+ *
+ * El PIN y la cookie del terminal los tiene que validar y emitir el API, como el resto de
+ * la sesión. Esta ruta le reenvía el formulario tal cual. Si el API todavía no sirve esa
+ * ruta, la pantalla lo dice con esas palabras en vez de identificar a nadie por su cuenta:
+ * esta capa no conoce ningún PIN ni los trabajadores de un centro.
  */
-import {
-  anotarIntento,
-  csrfValido,
-  identificarTerminal,
-  pinBloqueado,
-  pinCorrecto,
-  sinCache,
-  trabajadoresDelCentro
-} from '../../../utils/sesion'
-import { centroPorToken } from '../../../utils/dominio'
+import { formularioCrudo, pedirPhp, TIPO_FORMULARIO } from '../../../utils/api-php'
+import { seguirAlApi } from '../../../utils/seguir'
 
 export default defineEventHandler(async (event) => {
-  sinCache(event)
-  const token = String((event.context.params as Record<string, string>).centro ?? '')
-  const centro = centroPorToken(token)
-  if (!centro) throw createError({ statusCode: 404, statusMessage: 'Centro de trabajo desconocido' })
+  const centro = String((event.context.params as Record<string, string>).centro ?? '')
+  const volver = `/t/${encodeURIComponent(centro)}`
+  const cuerpo = await formularioCrudo(event)
 
-  const volver = `/t/${centro.token}`
-  const cuerpo = await readBody<Record<string, unknown>>(event).catch(() => ({}) as Record<string, unknown>)
-
-  if (!csrfValido(cuerpo)) return sendRedirect(event, `${volver}?error=csrf`, 303)
-
-  const bloqueo = pinBloqueado(event, centro.id)
-  if (bloqueo > 0) return sendRedirect(event, `${volver}?error=bloqueado&min=${bloqueo}`, 303)
-
-  const pin = typeof cuerpo.pin === 'string' ? cuerpo.pin.trim() : ''
-  const tarjeta = typeof cuerpo.tarjeta === 'string' ? cuerpo.tarjeta.trim() : ''
-  if (!pin && !tarjeta) return sendRedirect(event, `${volver}?error=vacio`, 303)
-
-  // Se recorren todos los del centro para no filtrar por tiempo qué PIN existe.
-  const candidatos = trabajadoresDelCentro(centro.id)
-  let identificado: typeof candidatos[number] | undefined
-  for (const t of candidatos) {
-    if (pin && pinCorrecto(t, pin)) identificado = t
-    if (tarjeta && t.tarjetaId && t.tarjetaId === tarjeta) identificado = t
+  try {
+    const respuesta = await pedirPhp(event, `${volver}/identificar`, {
+      metodo: 'POST',
+      cuerpo,
+      tipo: TIPO_FORMULARIO
+    })
+    return await seguirAlApi(event, respuesta, { volver, falta: 'terminal' })
+  } catch {
+    return sendRedirect(event, `${volver}?error=api&api=0`, 303)
   }
-
-  if (!identificado) {
-    anotarIntento(event, centro.id, false)
-    return sendRedirect(event, `${volver}?error=pin`, 303)
-  }
-
-  anotarIntento(event, centro.id, true)
-  identificarTerminal(event, centro, identificado.id)
-  return sendRedirect(event, volver, 303)
 })

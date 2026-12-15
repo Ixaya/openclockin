@@ -22,12 +22,12 @@ import { createHash } from 'node:crypto'
 import {
   CANON,
   KIND,
-  TIPOS,
   hashDe,
   instanteCanonico,
   jsonCanonico,
   registroCanonico
 } from '../server/utils/dominio.ts'
+import { TIPOS } from '../server/utils/contrato.ts'
 
 const sha256 = (texto) => createHash('sha256').update(texto, 'utf8').digest('hex')
 

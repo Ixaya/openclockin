@@ -1,10 +1,13 @@
 <script setup lang="ts">
 /**
  * Terminal fija del centro de trabajo: la misma pantalla, sin sesión permanente.
- * Si no hay identificación vigente, se pide PIN o tarjeta; la cookie del
- * terminal caduca a los 2 minutos y no deja rastro de sesión.
+ *
+ * La identificación la emite el API, no esta pantalla: aquí no se conoce ningún PIN ni los
+ * trabajadores de un centro. Mientras el API no sirva esa ruta, el terminal lo dice y no
+ * identifica a nadie — ni siquiera aprovechando una sesión web abierta en el mismo
+ * navegador, que no es una identificación del aparato (`modo` sería «web», no «terminal»).
  */
-import type { EstadoApi } from '~~/server/utils/estado'
+import type { EstadoApi, ProblemaApi } from '~~/server/utils/contrato'
 import { diaLargo, horaLocalSeg, huellaCorta } from '~/utils/formato'
 
 const ruta = useRoute()
@@ -12,13 +15,16 @@ const centro = computed(() => String(ruta.params.centro ?? ''))
 const marcaId = typeof ruta.query.marca === 'string' ? ruta.query.marca : undefined
 const duplicada = ruta.query.duplicada === '1'
 
-const traer = useRequestFetch()
-const { data: estado } = await useAsyncData(
+const { data: resultado } = await useEstadoPhp(
   `terminal:${centro.value}:${marcaId ?? 'hoy'}:${duplicada ? 'd' : 'n'}`,
-  () =>
-    traer<EstadoApi>('/api/estado', {
-      query: { centro: centro.value, marca: marcaId, duplicada: duplicada ? '1' : undefined }
-    })
+  { centro: centro.value, marca: marcaId, duplicada }
+)
+
+const estado = computed<EstadoApi | null>(() =>
+  resultado.value && 'estado' in resultado.value ? resultado.value.estado : null
+)
+const problema = computed<ProblemaApi | null>(() =>
+  resultado.value && 'error' in resultado.value ? resultado.value.error : null
 )
 
 const MENSAJES: Record<string, string> = {
@@ -26,14 +32,19 @@ const MENSAJES: Record<string, string> = {
   pin: 'Ese PIN o esa tarjeta no corresponden a nadie de este centro.',
   vacio: 'Escribe el PIN o pasa la tarjeta.',
   bloqueado: 'Demasiados intentos. Espera unos minutos antes de volver a probar.',
-  sesion: 'La identificación caducó.'
+  sesion: 'La identificación caducó.',
+  terminal:
+    'El servidor de fichaje todavía no sirve la identificación del terminal, así que no se ha identificado a nadie. Esta pantalla no conoce PINs ni personas: la identificación la emite el API.'
 }
 const codigo = typeof ruta.query.error === 'string' ? ruta.query.error : ''
 const minutos = typeof ruta.query.min === 'string' ? ruta.query.min : ''
+const codigoApi = typeof ruta.query.api === 'string' ? ruta.query.api : ''
 const mensaje = codigo
   ? codigo === 'bloqueado' && minutos
     ? `Demasiados intentos fallidos. Vuelve a probar en ${minutos} min.`
-    : (MENSAJES[codigo] ?? 'No se pudo identificar.')
+    : codigo === 'api'
+      ? `El servidor de fichaje contestó ${codigoApi === '0' || codigoApi === '' ? 'sin respuesta' : `HTTP ${codigoApi}`}. No se ha identificado a nadie.`
+      : (MENSAJES[codigo] ?? 'No se pudo identificar.')
   : ''
 
 const confirmacion = computed(() => estado.value?.confirmacion ?? null)
@@ -41,7 +52,9 @@ const turno = computed(() => estado.value?.turno ?? null)
 const principal = computed(() => estado.value?.acciones.principal ?? null)
 const secundarias = computed(() => estado.value?.acciones.secundarias ?? [])
 const formulario = computed(() => estado.value?.formulario ?? null)
-const identificado = computed(() => Boolean(estado.value?.trabajador))
+/** Identificado *en el terminal*: lo dice el API con `modo`, no una sesión web abierta. */
+const identificado = computed(() => estado.value?.modo === 'terminal' && Boolean(estado.value?.trabajador))
+const centroConocido = computed(() => Boolean(estado.value?.centro))
 
 const tituloConfirmacion = computed(() => {
   const etiqueta = confirmacion.value?.marca.etiqueta ?? ''
@@ -57,22 +70,23 @@ useHead({ title: 'Terminal · OpenClockIn' })
       <p class="rotulo">Terminal del centro</p>
       <h1 class="terminal__titulo mt-1">{{ estado.centro?.nombre ?? 'Centro de trabajo' }}</h1>
 
+      <p v-if="!centroConocido" class="aviso" role="alert">
+        <strong>Atención.</strong> El servidor no reconoce ningún centro con el código
+        <code class="mono">{{ centro }}</code
+        >. Comprueba el enlace de este terminal.
+      </p>
+
       <p v-if="mensaje" class="aviso" role="alert"><strong>Atención.</strong> {{ mensaje }}</p>
 
       <!-- 1 · Sin identificación: PIN o tarjeta -->
       <template v-if="!identificado">
         <p class="nota mt-2">
-          Identifícate para fichar. No queda sesión abierta: a los dos minutos de inactividad vuelve
-          a pedir el PIN.
+          Identifícate para fichar. No queda sesión abierta: la identificación caduca sola y el
+          terminal vuelve a pedir el PIN.
         </p>
 
         <h2 class="rotulo mt-6">Con la tarjeta del centro</h2>
-        <form
-          method="post"
-          :action="`/t/${centro}/identificar`"
-          class="teclado"
-          autocomplete="off"
-        >
+        <form method="post" :action="`/t/${centro}/identificar`" class="teclado" autocomplete="off">
           <input type="hidden" name="_csrf" :value="formulario?.csrf ?? ''" />
           <div class="campo">
             <label for="tarjeta">Pasa la tarjeta por el lector</label>
@@ -148,7 +162,7 @@ useHead({ title: 'Terminal · OpenClockIn' })
             <code class="mono" :title="confirmacion.marca.hash">{{
               huellaCorta(confirmacion.marca.hash)
             }}</code>
-            · origen: terminal del centro
+            · origen: {{ confirmacion.marca.origen === 'terminal' ? 'terminal del centro' : 'web' }}
           </p>
 
           <ul class="confirmacion__pasos">
@@ -199,8 +213,11 @@ useHead({ title: 'Terminal · OpenClockIn' })
 
       <p class="nota mt-6">
         El enlace de este terminal se puede imprimir como QR:
-        <code class="mono">/t/{{ centro }}</code>. La cámara del móvil abre esta pantalla.
+        <code class="mono">/t/{{ centro }}</code
+        >. La cámara del móvil abre esta pantalla.
       </p>
     </div>
   </main>
+
+  <ProblemaApi v-else-if="problema" :problema="problema" />
 </template>

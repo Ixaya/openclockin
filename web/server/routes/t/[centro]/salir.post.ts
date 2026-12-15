@@ -1,16 +1,31 @@
-import { centroPorToken } from '../../../utils/dominio'
-import { csrfValido, olvidarTerminal, sinCache } from '../../../utils/sesion'
+/**
+ * «No soy yo»: el terminal vuelve al teclado.
+ *
+ * La identificación del terminal la emite el API, así que es él quien la cierra; hasta que
+ * esa ruta exista no hay nada que borrar aquí (y esta capa no guarda sesiones: si lo
+ * hiciera, el producto tendría dos dueños de la identidad).
+ */
+import { formularioCrudo, pedirPhp, TIPO_FORMULARIO } from '../../../utils/api-php'
+import { esRedireccion } from '../../../utils/api-php'
+import { seguirAlApi } from '../../../utils/seguir'
 
-/** «No soy yo»: el terminal vuelve al teclado sin dejar sesión abierta. */
 export default defineEventHandler(async (event) => {
-  sinCache(event)
-  const token = String((event.context.params as Record<string, string>).centro ?? '')
-  const centro = centroPorToken(token)
-  if (!centro) throw createError({ statusCode: 404, statusMessage: 'Centro de trabajo desconocido' })
+  const centro = String((event.context.params as Record<string, string>).centro ?? '')
+  const volver = `/t/${encodeURIComponent(centro)}`
+  const cuerpo = await formularioCrudo(event)
 
-  const cuerpo = await readBody<Record<string, unknown>>(event).catch(() => ({}) as Record<string, unknown>)
-  if (!csrfValido(cuerpo)) return sendRedirect(event, `/t/${centro.token}?error=csrf`, 303)
+  try {
+    const respuesta = await pedirPhp(event, `${volver}/salir`, {
+      metodo: 'POST',
+      cuerpo,
+      tipo: TIPO_FORMULARIO
+    })
+    if (esRedireccion(respuesta.estado)) {
+      return await seguirAlApi(event, respuesta, { volver })
+    }
+  } catch {
+    /* sin API no hay nada que cerrar: se vuelve al teclado */
+  }
 
-  olvidarTerminal(event, centro)
-  return sendRedirect(event, `/t/${centro.token}`, 303)
+  return sendRedirect(event, volver, 303)
 })
