@@ -100,7 +100,10 @@ services:
       php:
         condition: service_healthy
       web:
-        condition: service_healthy
+        # `service_started`, no `service_healthy`: la salud de `web` depende del API que
+        # sirve este mismo nginx (`http://nginx:8081`), así que esperar a que esté sana
+        # antes de arrancar sería un ciclo cerrado que no levanta nunca.
+        condition: service_started
     healthcheck:
       # /salud lo sirve PHP y recorre la cadena nginx → php → db.
       test: ["CMD-SHELL", "wget -q -T 5 -O - http://127.0.0.1/salud | grep -q 'ok.:true'"]
@@ -135,8 +138,11 @@ services:
       php:
         condition: service_healthy
     healthcheck:
-      # Liveness de Nitro; el estado real del producto lo dice nginx con /salud.
-      test: ["CMD-SHELL", "wget -q -T 5 -O - http://127.0.0.1:3000/entrar >/dev/null"]
+      # Liveness de Nitro, sin depender de nadie: cualquier respuesta que no sea 5xx vale.
+      # La prueba de la cadena completa (nginx → php → db) la hace `nginx` con /salud; si
+      # aquí se pidiera una pantalla que consulta el API, `web` y `nginx` se esperarían
+      # mutuamente y la pila no arrancaría.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/entrar').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 5
