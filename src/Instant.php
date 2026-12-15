@@ -7,6 +7,7 @@ namespace OpenClockIn;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
+use PDO;
 use RuntimeException;
 
 /**
@@ -28,6 +29,35 @@ final class Instant
     public static function now(): DateTimeImmutable
     {
         return self::utc(new DateTimeImmutable('now'));
+    }
+
+    /**
+     * El reloj del servidor y el día de calendario de una zona, en una sola consulta.
+     *
+     * Los dos los decide PostgreSQL: `now()` para el instante y `AT TIME ZONE` para el
+     * día. El reloj del proceso web no entra aquí, igual que no entra en una marca. El
+     * día sale del calendario de la base y no del de PHP para que no haya dos verdades
+     * si las dos copias de la base de zonas horarias no coinciden.
+     *
+     * @return array{instant: DateTimeImmutable, day: string}
+     */
+    public static function serverClock(PDO $pdo, string $timezone = 'UTC'): array
+    {
+        $statement = $pdo->prepare(
+            'SELECT to_char(now() AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS ahora_utc,
+                    to_char((now() AT TIME ZONE :zona)::date, \'YYYY-MM-DD\') AS dia'
+        );
+        $statement->execute([':zona' => $timezone]);
+        $row = $statement->fetch();
+
+        if ($row === false) {
+            throw new RuntimeException('La base no contestó la hora del servidor');
+        }
+
+        return [
+            'instant' => self::fromCanonical((string) $row['ahora_utc']),
+            'day' => (string) $row['dia'],
+        ];
     }
 
     public static function toCanonical(DateTimeImmutable $instant): string

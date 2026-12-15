@@ -152,6 +152,15 @@ select {
   margin: 0;
 }
 
+/* AGPL §13: el enlace al código fuente va en el pie, discreto pero alcanzable con Tab. */
+.pie .pie__fuente {
+  margin-top: var(--ix-space-2);
+}
+
+.pie__nota {
+  color: inherit;
+}
+
 /* ------------------------------------------------------------------ tipografía */
 
 h1,

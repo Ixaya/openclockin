@@ -1,20 +1,17 @@
 /**
- * Acceso de demostración. En producción la sesión la emite el backend PHP con la
- * gestión de usuarios real; aquí sólo se elige un trabajador para poder recorrer
- * la interfaz. Está rotulado como tal en la pantalla.
+ * POST del formulario de entrada. El API verifica la contraseña, cuenta los intentos y
+ * emite la cookie: aquí sólo se reenvía el cuerpo y se sigue su redirección.
  */
-import { trabajador } from '../utils/dominio'
-import { csrfValido, iniciarSesion, sinCache } from '../utils/sesion'
+import { formularioCrudo, pedirPhp, TIPO_FORMULARIO } from '../utils/api-php'
+import { seguirAlApi } from '../utils/seguir'
 
 export default defineEventHandler(async (event) => {
-  sinCache(event)
-  const cuerpo = await readBody<Record<string, unknown>>(event).catch(() => ({}) as Record<string, unknown>)
-  if (!csrfValido(cuerpo)) return sendRedirect(event, '/entrar?error=csrf', 303)
-
-  const id = typeof cuerpo.trabajador === 'string' ? cuerpo.trabajador : ''
-  const t = trabajador(id)
-  if (!t) return sendRedirect(event, '/entrar?error=trabajador', 303)
-
-  iniciarSesion(event, t.id)
-  return sendRedirect(event, '/fichar', 303)
+  const cuerpo = await formularioCrudo(event)
+  try {
+    const respuesta = await pedirPhp(event, '/entrar', { metodo: 'POST', cuerpo, tipo: TIPO_FORMULARIO })
+    return await seguirAlApi(event, respuesta, { volver: '/entrar' })
+  } catch {
+    // Sin API no se entra: se dice en la pantalla, no se deja muda.
+    return sendRedirect(event, '/entrar?error=api&api=0', 303)
+  }
 })

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenClockIn\Tests\Support;
 
+use OpenClockIn\Auth;
 use OpenClockIn\Db;
 use OpenClockIn\Migrator;
 use PDO;
@@ -75,6 +76,41 @@ final class TestDatabase
             'INSERT INTO site (code, name, timezone) VALUES (:code, :name, :tz)'
         );
         $statement->execute([':code' => $siteCode, ':name' => 'Planta Monterrey', ':tz' => 'America/Monterrey']);
+
+        return $this;
+    }
+
+    /**
+     * Da cuenta de acceso a un trabajador ya sembrado. El código de acceso, si no se dice,
+     * es el del trabajador.
+     */
+    public function seedAccount(
+        string $workerCode = 'EMP-001',
+        string $password = 'clave-de-prueba',
+        string $role = 'worker',
+        ?string $loginCode = null,
+    ): self {
+        $statement = $this->pdo()->prepare(
+            'INSERT INTO account (worker_id, code, role, password_hash)
+             SELECT uid, :login, :role, :hash FROM worker WHERE code = :worker'
+        );
+        $statement->execute([
+            ':login' => $loginCode ?? $workerCode,
+            ':role' => $role,
+            ':hash' => Auth::hash($password),
+            ':worker' => $workerCode,
+        ]);
+
+        return $this;
+    }
+
+    /** Administrador sin persona enlazada: la cuenta que siembra `bin/seed-admin`. */
+    public function seedAdmin(string $loginCode = 'admin', string $password = 'clave-de-prueba'): self
+    {
+        $statement = $this->pdo()->prepare(
+            'INSERT INTO account (worker_id, code, role, password_hash) VALUES (NULL, :code, \'admin\', :hash)'
+        );
+        $statement->execute([':code' => $loginCode, ':hash' => Auth::hash($password)]);
 
         return $this;
     }

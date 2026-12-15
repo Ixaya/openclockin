@@ -6,6 +6,7 @@ namespace OpenClockIn;
 
 use DateTimeImmutable;
 use InvalidArgumentException;
+use OpenClockIn\Seal\SealQueue;
 use PDO;
 use RuntimeException;
 use Throwable;
@@ -51,6 +52,11 @@ final class Ledger
             ':canonical' => $canonical,
             ':record_hash' => $hashHex,
         ]);
+
+        // La cola de sellado nace con la marca y en su misma transacción: si la marca entra y
+        // esto no, nadie se acordaría de sellarla y la evidencia quedaría incompleta para
+        // siempre (el libro es append-only y no se puede arreglar a mano).
+        SealQueue::schedule($this->pdo, $record->uid);
 
         return $hashHex;
     }
@@ -186,14 +192,24 @@ final class Ledger
      * Arma el paquete de evidencia de una marca (documento canónico, hash, sello y
      * refrendos) y lo registra. El paquete queda inmutable como todo lo demás.
      *
-     * @return array{uid: string, sha256: string}
+     * El paquete es lo que se descarga y lo que verifica `bin/verify-receipt` sin base y
+     * sin red, así que se basta a sí mismo: lleva el documento canónico **tal cual** se
+     * hasheó, sus datos repetidos en claro (para que el recibo se pueda leer) y los dos
+     * instantes con lo que acredita cada uno (ver `EvidenceReceipt::ATTESTED`).
+     *
+     * @return array{uid: string, sha256: string, canonical: string}
      */
     public function issueEvidenceBundle(string $punchUid, string $formatVersion = 'openclockin/evidence/v1'): array
     {
         $punch = $this->one(
             'SELECT p.uid, p.canonical, encode(p.record_hash, \'hex\') AS record_hash,
-                    p.kind, p.origin, to_char(p.occurred_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS occurred_at
-               FROM punch p WHERE p.uid = :uid',
+                    p.kind, p.origin, to_char(p.shift_date, \'YYYY-MM-DD\') AS shift_date,
+                    to_char(p.occurred_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS occurred_at,
+                    w.code AS worker_code, s.code AS site_code
+               FROM punch p
+               JOIN worker w ON w.uid = p.worker_id
+               JOIN site s ON s.uid = p.site_id
+              WHERE p.uid = :uid',
             [':uid' => $punchUid],
         );
         if ($punch === null) {
@@ -223,6 +239,7 @@ final class Ledger
         );
 
         $document = [
+            'attests' => EvidenceReceipt::ATTESTED,
             'canon' => $formatVersion,
             'record' => [
                 'canonical' => $punch['canonical'],
@@ -231,6 +248,9 @@ final class Ledger
                 'origin' => $punch['origin'],
                 'punch_uid' => $punch['uid'],
                 'sha256' => $punch['record_hash'],
+                'shift_date' => $punch['shift_date'],
+                'site_code' => $punch['site_code'],
+                'worker_code' => $punch['worker_code'],
             ],
             'seal' => $seal === null ? null : [
                 'gen_time' => Instant::toCanonical(Instant::fromPg($seal['gen_time'])),
@@ -240,6 +260,7 @@ final class Ledger
                 'token' => $seal['token_b64'],
                 'token_sha256' => $seal['token_sha256'],
                 'tsa_subject' => $seal['tsa_subject'],
+                'uid' => $seal['uid'],
             ],
             'seal_refreshes' => array_map(static fn (array $r): array => [
                 'gen_time' => Instant::toCanonical(Instant::fromPg($r['gen_time'])),
@@ -248,6 +269,7 @@ final class Ledger
                 'serial_number' => $r['serial_number'],
                 'token' => $r['token_b64'],
                 'token_sha256' => $r['token_sha256'],
+                'uid' => $r['uid'],
             ], $refreshes),
             'corrections' => array_map(static fn (array $c): array => [
                 'author' => $c['author'],
@@ -257,6 +279,7 @@ final class Ledger
                 'record_sha256' => $c['record_hash'],
                 'replaces_uid' => $c['replaces_uid'],
                 'supersedes_hash' => $c['corrects_hash'],
+                'uid' => $c['uid'],
             ], $corrections),
         ];
 
@@ -274,7 +297,7 @@ final class Ledger
             ':bundle_sha256' => hash('sha256', $canonical),
         ]);
 
-        return ['uid' => $bundleUid, 'sha256' => hash('sha256', $canonical)];
+        return ['uid' => $bundleUid, 'sha256' => hash('sha256', $canonical), 'canonical' => $canonical];
     }
 
     /** @return array<string, string>|null */

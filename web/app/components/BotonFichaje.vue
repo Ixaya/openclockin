@@ -6,7 +6,7 @@
  * del servidor (token de idempotencia + ventana de 60 s).
  */
 import { computed, ref } from 'vue'
-import type { Accion } from '~~/server/utils/acciones'
+import type { Accion } from '~~/server/utils/contrato'
 
 const props = defineProps<{
   accion: Accion
@@ -23,7 +23,9 @@ const esPrincipal = computed(() => props.accion.principal)
 
 const sub = computed(() => {
   if (enviando.value) return 'Enviando…'
-  return esPrincipal.value ? 'Hora del servidor · se guarda y se sella' : props.accion.detalle
+  // No se promete el sello antes de pulsar: con el PSC caído la marca se guarda igual y se
+  // sella más tarde, y esto es lo que la pantalla tiene que decir.
+  return esPrincipal.value ? 'Hora del servidor · se guarda ya' : props.accion.detalle
 })
 </script>
 

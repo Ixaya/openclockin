@@ -1,0 +1,166 @@
+# OpenClockIn — la v1 instalable, en cuatro contenedores.
+#
+#   docker compose up -d        construye y levanta
+#   docker compose ps           estado y salud
+#   docker compose logs -f php  qué dijo el arranque (migraciones, PSC configurado o no)
+#   docker compose down         para; NO borra el volumen (los datos siguen)
+#   docker compose down -v      para y BORRA los datos: sólo para volver a empezar
+#
+# Antes de levantar: `cp .env.example .env` y cambiar los secretos. Sin `.env` este compose
+# no arranca a propósito (los `:?` de abajo lo impiden).
+#
+# Los cuatro servicios y por qué son cuatro:
+#
+#   db     PostgreSQL. El libro de marcas y la sesión viven aquí; el instante de cada marca
+#          lo pone `now()` de PostgreSQL, no el reloj de ningún proceso.
+#   php    php-fpm con el API y las pantallas que sirve PHP (`public/index.php`). Es el dueño
+#          del estado y de la sesión: emite la cookie, decide la hora y escribe el libro.
+#   nginx  la única puerta pública. Manda a PHP las rutas que son suyas y el resto a Nuxt;
+#          el API que consume la interfaz lo sirve por un puerto interno (8081).
+#   web    Nuxt/Nitro (SSR). Pinta las pantallas y reenvía los formularios a PHP: no guarda
+#          estado, no decide la hora y no habla con PostgreSQL.
+#
+# Sin PSC contratado esto levanta igual: se ficha y se guarda, y las marcas quedan «en cola
+# de sellado». Lo que no hay es constancia de tiempo válida, y el log del contenedor `php`
+# lo dice al arrancar. Se contrata aparte (decisión de quien instala, no del software).
+
+name: openclockin
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_DB: ${OPENCLOCKIN_DB_NAME:-openclockin}
+      POSTGRES_USER: ${OPENCLOCKIN_DB_USER:-openclockin}
+      POSTGRES_PASSWORD: ${OPENCLOCKIN_DB_PASSWORD:?falta OPENCLOCKIN_DB_PASSWORD en .env}
+      PGDATA: /var/lib/postgresql/data/pgdata
+      TZ: ${OPENCLOCKIN_TIMEZONE:-America/Mexico_City}
+    volumes:
+      # El volumen es la instalación. `docker compose down` no lo toca; `down -v` sí.
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    networks:
+      - interna
+
+  php:
+    build:
+      # El contexto es la raíz del repositorio; lo que no debe viajar lo recorta
+      # `.dockerignore` (vendor, node_modules, .env, .git).
+      context: .
+      dockerfile: Dockerfile
+    image: openclockin-php:local
+    restart: unless-stopped
+    logging: *logging
+    env_file: .env
+    environment:
+      # Se arma aquí desde las tres variables de la base en vez de duplicarla en `.env`:
+      # una sola contraseña, imposible que dejen de coincidir.
+      DATABASE_URL: postgres://${OPENCLOCKIN_DB_USER:-openclockin}:${OPENCLOCKIN_DB_PASSWORD:?falta OPENCLOCKIN_DB_PASSWORD en .env}@db:5432/${OPENCLOCKIN_DB_NAME:-openclockin}
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      # Base que contesta y ninguna migración pendiente. La cadena completa la prueba
+      # `nginx` pidiendo /salud.
+      test: ["CMD", "php", "/app/deploy/php/healthcheck.php"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # El arranque incluye esperar a la base y migrar desde cero (unos segundos).
+      start_period: 120s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - interna
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    logging: *logging
+    ports:
+      # La única boca al exterior. Delante de esto va el TLS de quien instala (Traefik,
+      # Cloudflare, un certificado en este mismo nginx): el producto no asume ninguno.
+      - "${OPENCLOCKIN_PORT:-8080}:80"
+    volumes:
+      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      php:
+        condition: service_healthy
+      web:
+        # `service_started`, no `service_healthy`: la salud de `web` depende del API que
+        # sirve este mismo nginx (`http://nginx:8081`), así que esperar a que esté sana
+        # antes de arrancar sería un ciclo cerrado que no levanta nunca.
+        condition: service_started
+    healthcheck:
+      # /salud lo sirve PHP y recorre la cadena nginx → php → db.
+      test: ["CMD-SHELL", "wget -q -T 5 -O - http://127.0.0.1/salud | grep -q 'ok.:true'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - interna
+
+  web:
+    build:
+      context: .
+      dockerfile: deploy/web/Dockerfile
+    image: openclockin-web:local
+    restart: unless-stopped
+    logging: *logging
+    env_file: .env
+    environment:
+      # A dónde habla la interfaz con el API dentro del compose: el puerto interno de nginx,
+      # que sólo existe en esta red.
+      OPENCLOCKIN_API_PHP: ${OPENCLOCKIN_API_PHP:-http://nginx:8081}
+      # Enlace visible al código fuente que corre (AGPL §13). Quien instala apunta aquí a su
+      # propia copia; el valor por defecto es el repositorio de origen.
+      NUXT_PUBLIC_SOURCE_URL: ${OPENCLOCKIN_SOURCE_URL:-https://pm.ixaya.com/plugins/git/ixaya/openclockin}
+      HOST: 0.0.0.0
+      PORT: "3000"
+      NODE_OPTIONS: --max-old-space-size=192
+    depends_on:
+      php:
+        condition: service_healthy
+    healthcheck:
+      # Liveness de Nitro, sin depender de nadie: cualquier respuesta que no sea 5xx vale.
+      # La prueba de la cadena completa (nginx → php → db) la hace `nginx` con /salud; si
+      # aquí se pidiera una pantalla que consulta el API, `web` y `nginx` se esperarían
+      # mutuamente y la pila no arrancaría.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/entrar').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - interna
+
+networks:
+  # Una sola red para los cuatro. `db` y `php` no publican puertos: sólo los alcanza nginx,
+  # y el único puerto que se abre al exterior es el de nginx.
+  #
+  # Los nombres de red y volumen NO se fijan: Compose les pone delante el nombre del
+  # proyecto (`openclockin_interna`, `openclockin_db-data`). Fijarlos a mano haría que dos
+  # instalaciones en el mismo host se pisaran el volumen — y `down -v` de una borraría los
+  # datos de la otra.
+  interna:
+
+volumes:
+  db-data:

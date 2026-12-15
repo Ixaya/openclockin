@@ -47,7 +47,7 @@ final class OpensslTimestamp
             return ['status' => 'skipped', 'detail' => 'openssl no está disponible en este servidor'];
         }
         if ($this->caFile === null) {
-            return ['status' => 'skipped', 'detail' => 'sin OPENCLOCKIN_TSA_CAFILE: no se puede verificar la firma del PSC'];
+            return ['status' => 'skipped', 'detail' => 'sin CA del PSC (`--cafile` o `OPENCLOCKIN_TSA_CAFILE`): no se puede verificar la firma del token'];
         }
 
         $path = tempnam(sys_get_temp_dir(), 'tsr');

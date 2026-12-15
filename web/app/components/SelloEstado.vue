@@ -4,11 +4,11 @@
  * de sellado», con lo que eso significa: guardada sí, con constancia todavía no.
  */
 import { computed } from 'vue'
-import type { MarcaApi } from '~~/server/utils/estado'
+import type { Marca } from '~~/server/utils/contrato'
 import { horaLocalSeg } from '~/utils/formato'
 
 const props = defineProps<{
-  sello: MarcaApi['sello']
+  sello: Marca['sello']
   zona: string
 }>()
 
@@ -23,8 +23,10 @@ const emitido = computed(() =>
     <p class="sello__etiqueta">{{ sellada ? 'Sellada' : 'En cola de sellado' }}</p>
 
     <p v-if="sellada" class="sello__detalle">
-      El PSC emitió la constancia de tiempo a las
-      <time class="mono" :datetime="sello.selloUtc ?? ''">{{ emitido }}</time>.
+      El PSC selló este registro a las
+      <time class="mono" :datetime="sello.selloUtc ?? ''">{{ emitido }}</time>. El sello acredita
+      que el registro existía, con este contenido, desde ese instante y que no se alteró después. La
+      hora del fichaje es otra: la pone el servidor y el sello no la ratifica.
     </p>
     <p v-else class="sello__detalle">
       La marca está guardada, pero <strong>todavía no hay constancia</strong>: se sellará cuando el
@@ -42,7 +44,7 @@ const emitido = computed(() =>
       </div>
     </dl>
     <p v-else class="sello__datos nota">
-      Intentos de sellado: {{ sello.intentos }}. Se reintenta en segundo plano.
+      Intentos de sellado: {{ sello.intentos }}.
     </p>
   </div>
 </template>

@@ -1,0 +1,23 @@
+# Lo que NO viaja a las imágenes.
+#
+# El contexto de build es la raíz del repositorio, así que esto es lo que separa «el
+# producto» de «el árbol de trabajo de quien lo desarrolla». Si algo de aquí se cuela en una
+# imagen, se está distribuyendo de más: `.env` lleva secretos, `.git` la historia entera y
+# `vendor/`/`node_modules/` lo que Composer y npm resuelvan en la etapa de build.
+
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+vendor/
+web/node_modules/
+web/.output/
+web/.nuxt/
+.phpunit.cache/
+*.log
+var/
+tests/
+phpunit.xml.dist
+deploy/systemd/
+deploy/cron/

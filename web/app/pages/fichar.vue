@@ -1,35 +1,50 @@
 <script setup lang="ts">
 /**
- * Pantalla de fichaje. Todo lo que se pinta aquí está en el HTML que sirve el
- * servidor: con JavaScript apagado se ve igual y el botón envía el formulario.
+ * Pantalla de fichaje. Todo lo que se pinta aquí está en el HTML que sirve el servidor: con
+ * JavaScript apagado se ve igual y el botón envía el formulario.
+ *
+ * La pantalla no decide nada: la hora, el turno abierto, la marca que toca y el estado del
+ * sello vienen del API. Aquí sólo se pinta y se reenvía el formulario.
  */
-import type { EstadoApi } from '~~/server/utils/estado'
+import type { EstadoApi, ProblemaApi } from '~~/server/utils/contrato'
 import { diaLargo, horaLocalSeg, huellaCorta } from '~/utils/formato'
 
 const ruta = useRoute()
 const marcaId = typeof ruta.query.marca === 'string' ? ruta.query.marca : undefined
 const duplicada = ruta.query.duplicada === '1'
 
-const traer = useRequestFetch()
-const { data: estado } = await useAsyncData(
+const { data: resultado } = await useEstadoPhp(
   `fichar:${marcaId ?? 'hoy'}:${duplicada ? 'dup' : 'normal'}`,
-  () =>
-    traer<EstadoApi>('/api/estado', {
-      query: { marca: marcaId, duplicada: duplicada ? '1' : undefined }
-    })
+  { marca: marcaId, duplicada }
 )
 
-if (!estado.value?.trabajador) {
+const estado = computed<EstadoApi | null>(() =>
+  resultado.value && 'estado' in resultado.value ? resultado.value.estado : null
+)
+const problema = computed<ProblemaApi | null>(() =>
+  resultado.value && 'error' in resultado.value ? resultado.value.error : null
+)
+
+if (estado.value && !estado.value.trabajador) {
   await navigateTo('/entrar?motivo=sesion', { redirectCode: 302 })
 }
 
 const MENSAJES: Record<string, string> = {
   csrf: 'El formulario caducó antes de enviarse. Inténtalo otra vez.',
   tipo: 'No se reconoció la marca solicitada.',
+  idem: 'El formulario llegó con un identificador que no vale. Vuelve a cargar la pantalla.',
+  centro: 'El centro de trabajo no está claro: el servidor no sabe dónde apuntar la marca.',
+  sinpersona: 'Tu cuenta no está enlazada a ninguna persona: no hay a quién apuntar la marca.',
+  inactiva: 'Tu cuenta o tu centro están dados de baja. Habla con quien administre el centro.',
   sesion: 'Tu sesión terminó. Vuelve a entrar.'
 }
 const codigoError = typeof ruta.query.error === 'string' ? ruta.query.error : ''
-const mensajeError = codigoError ? (MENSAJES[codigoError] ?? 'No se pudo fichar.') : ''
+const codigoApi = typeof ruta.query.api === 'string' ? ruta.query.api : ''
+const mensajeError = codigoError
+  ? codigoError === 'api'
+    ? `El servidor de fichaje contestó ${codigoApi === '0' || codigoApi === '' ? 'sin respuesta' : `HTTP ${codigoApi}`}. La marca no se ha registrado.`
+    : (MENSAJES[codigoError] ?? 'No se pudo fichar.')
+  : ''
 
 const confirmacion = computed(() => estado.value?.confirmacion ?? null)
 const turno = computed(() => estado.value?.turno ?? null)
@@ -92,8 +107,8 @@ useHead({
       </ul>
 
       <p class="nota mt-5">
-        Sin PSC contratado no hay constancia válida: esta instalación entrega el mecanismo, el
-        cumplimiento es de cada centro de trabajo con su propio prestador.
+        Sin un PSC contratado no se emite constancia de tiempo. OpenClockIn entrega el mecanismo:
+        pide el sello a tu PSC y lo verifica. El contrato con el PSC es de cada centro de trabajo.
       </p>
     </section>
 
@@ -145,4 +160,6 @@ useHead({
       </p>
     </template>
   </main>
+
+  <ProblemaApi v-else-if="problema" :problema="problema" />
 </template>

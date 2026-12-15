@@ -3,12 +3,12 @@
  * Un renglón de marca. Si la marca fue corregida, se ve tal cual y debajo
  * aparece la corrección con su autor y su motivo: nada se borra, nada se edita.
  */
-import type { CorreccionApi } from '~~/server/utils/estado'
+import type { Correccion } from '~~/server/utils/contrato'
 import { horaLocal, huellaCorta } from '~/utils/formato'
 
 const props = defineProps<{
-  marca: CorreccionApi
-  correcciones: CorreccionApi[]
+  marca: Correccion
+  correcciones: Correccion[]
   zona: string
 }>()
 
