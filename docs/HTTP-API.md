@@ -1,9 +1,10 @@
-# Capa HTTP de la v1 (piezas 1, 2 y 3)
+# Capa HTTP de la v1 (piezas 1, 2, 3 y 8)
 
 Lo que hoy sirve PHP: sesión, entrada y salida, alta de personas y centros, el fichaje
-(`POST /fichar`, que escribe en el libro por `Ledger::appendPunch()`) y el estado que pinta
-la pantalla (`GET /api/estado`). El terminal por PIN, el sellado y los informes son de otras
-piezas; esta capa deja el sitio donde encajan.
+(`POST /fichar`, que escribe en el libro por `Ledger::appendPunch()`), la corrección de
+marcas con autor y motivo (`POST /corregir-marca`) y el estado que pinta la pantalla
+(`GET /api/estado`). El terminal por PIN, el sellado y los informes son de otras piezas;
+esta capa deja el sitio donde encajan.
 
 ## Cómo se sirve
 
@@ -39,6 +40,8 @@ así que `composer install` puede exigir `--ignore-platform-req=ext-pdo_pgsql`.
 | `GET` | `/api/estado` | público (identidad si hay sesión) | Todo lo que pinta una pantalla, con el contrato de `web/docs/API-CONTRACT.md`. Admite `?marca=<id>` y `?centro=<code>`. |
 | `GET` | `/panel` | sesión | Resumen por rol y, si la cuenta tiene persona enlazada, sus últimas 10 marcas. |
 | `GET` | `/marcas` | sesión | Marcas. `?worker_code=` sólo para supervisor y administrador. |
+| `GET` | `/corregir-marca` | supervisor · admin | Pantalla de corrección: `?worker_code=` y `?dia=` (AAAA-MM-DD; vacío = el último día con marcas). Muestra las marcas del día y, por cada una, quién la corrigió y por qué. |
+| `POST` | `/corregir-marca` | supervisor · admin | Corrige una marca: `_csrf`, `marca` (uid), `tipo`, `hora` (HH:MM) y `motivo`. `303` → `/corregir-marca?error=<motivo>&worker_code=…&dia=…`. |
 | `GET` | `/admin/trabajadores` | admin | Lista y formulario de alta. |
 | `POST` | `/admin/trabajadores` | admin | Alta de persona + cuenta (`codigo`, `nombre`, `acceso`, `rol`, `contrasena`, `pin`). |
 | `POST` | `/admin/trabajadores/<code>/desactivar` | admin | `active = false`. No borra nada. |
@@ -94,6 +97,43 @@ el fichaje en la petición siguiente, con `?error=inactiva`.
 
 Un `tipo` que no es uno de los seis contesta `?error=tipo` y no se traduce a nada.
 
+## Corrección de marcas (`GET`/`POST /corregir-marca`)
+
+Corregir **no edita la marca**: `Ledger::correctPunch()` inserta una marca nueva con
+`supersedes_uid` y una fila en `punch_correction` con autor, motivo y el hash de lo
+corregido, en una sola transacción. La fila original queda intacta y su estado «corregida»
+se lee de `punch_status`, no de una columna que alguien actualice (`docs/EVIDENCE.md` §1).
+La aplicación no tiene ninguna ruta que haga `UPDATE` o `DELETE` sobre `punch`, y la base
+tampoco lo permitiría: el trigger de la `0002` rechaza la mutación incluso al dueño de la
+tabla (`tests/AppendOnlyTest.php`).
+
+Lo que decide la puerta, y no el formulario:
+
+1. **Quién**: el autor guardado es el `code` de la cuenta de la sesión. El formulario no
+   tiene campo de autor; si llega uno, se ignora (lo fija
+   `CorreccionHttpTest::testTheAuthorIsTheSessionEvenIfTheFormSaysAnotherName`).
+2. **El motivo es obligatorio**: vacío, sólo espacios o de menos de 3 caracteres contesta
+   `?error=motivo` y no se escribe nada. Tope de 1000 caracteres, el de la tabla.
+   El texto se guarda **tal como se escribió**: no se normaliza a NFC a propósito, porque
+   el motivo entra en el hash de la corrección y normalizarlo ataría el hash a que el
+   servidor que recalcule tenga `ext-intl` (`docs/EVIDENCE.md` §3).
+3. **La hora corregida es la del centro**: `hora` es HH:MM del calendario de
+   `site.timezone` y la convierte PostgreSQL con `AT TIME ZONE`, igual que la hora de un
+   fichaje. PHP no hace aritmética de zonas horarias aquí. El `shift_date` **no** cambia:
+   se corrige el día en que se marcó, no se traslada la marca a otro día.
+4. **Sólo el último eslabón**: una marca que ya tiene corrección contesta
+   `?error=yacorregida` y no se toca; se corrige la marca que la sustituye. La base lo
+   impone igual (`UNIQUE (punch_correction.corrects_uid)` y
+   `UNIQUE (punch.supersedes_uid)`), así que dos supervisores a la vez no pueden partir la
+   cadena en dos ramas: el que pierde recibe el mismo aviso.
+5. **No se cambia de persona ni de centro**: la marca sustituta toma trabajador y centro de
+   la marca corregida, no del formulario. El `origin` también se conserva: describe el canal
+   del acto que se corrige, y quién corrigió se lee en `punch_correction.author`.
+
+La pantalla lista las marcas del día con su hora local, su hora UTC, el tipo, el origen y el
+estado, y por cada marca corregida muestra **autor, fecha y motivo**. El único formulario
+que escribe en esa pantalla apunta a `/corregir-marca`: no hay botón de editar ni de borrar.
+
 ## `GET /api/estado`
 
 La forma es la de `web/docs/API-CONTRACT.md`, y la sirve PHP desde el libro real:
@@ -119,7 +159,8 @@ segmento de URL en el terminal.
 ## Errores
 
 `?error=` con estos códigos: `csrf`, `credenciales`, `bloqueo`, `inactiva`, `sesion`,
-`datos`, `existe`, `alta`, `cambio`, `tipo`, `centro`, `idem`, `sinpersona`. La pantalla los
+`datos`, `existe`, `alta`, `cambio`, `tipo`, `centro`, `idem`, `sinpersona`, y los de la
+corrección: `motivo`, `marca`, `yacorregida`, `hora`, `dia`, `corregida`. La pantalla los
 traduce; el detalle de `datos` viaja en `?motivo=` y se escapa al pintarse.
 
 La contraseña se verifica **antes** de mirar si la cuenta está activa, así que «inactiva» no
@@ -128,11 +169,11 @@ minutos, y el bloqueo lo escribe PostgreSQL con su propio reloj.
 
 ## Roles
 
-| Rol | Ve sus marcas | Ve marcas de otros | Administra personas y centros |
-|---|---|---|---|
-| `worker` | sí | no (403) | no (403) |
-| `supervisor` | sí | sí | no (403) |
-| `admin` | si tiene persona enlazada | sí | sí |
+| Rol | Ve sus marcas | Ve marcas de otros | Corrige marcas | Administra personas y centros |
+|---|---|---|---|---|
+| `worker` | sí | no (403) | no (403) | no (403) |
+| `supervisor` | sí | sí | sí | no (403) |
+| `admin` | si tiene persona enlazada | sí | sí | sí |
 
 El rol y la persona se leen de la base **en cada petición**: desactivar a alguien corta su
 sesión en el siguiente clic, sin esperar a que caduque la cookie.
@@ -160,8 +201,10 @@ sobre `worker`/`site`, que son datos maestros, no evidencia.
   acepta el `centro` del terminal, así que la ruta sólo tiene que resolverlo del enlace.
 - Sellado (transporte al PSC y cola de reintentos): hoy `sellado.activo` es `false` y toda
   marca queda `en_cola`. El refrendo (A.4.2.f) y el reintento son de esa pieza.
-- Corrección de marcas (`supersedes` + `punch_correction`): `Ledger::correctPunch()` existe y
-  `GET /api/estado` ya devuelve `autor`, `motivo` y `corrigeA` en el periodo; falta la ruta.
+- Corrección de marcas: hecha. `Ledger::correctPunch()` se sirve por `POST /corregir-marca`
+  con autor de la sesión y motivo obligatorio, y la pantalla de supervisión es
+  `GET /corregir-marca`. Lo que **no** entra en la v1: flujo de aprobación con dos firmas y
+  notificaciones por correo (fuera de alcance de la pieza).
 - Informes por periodo: `GET /api/estado` sirve las 40 marcas más recientes de una persona;
   filtrar por fechas, centro y departamento, y exportar CSV, es de otra pieza.
 
