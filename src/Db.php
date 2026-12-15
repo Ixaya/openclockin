@@ -21,6 +21,16 @@ final class Db
             return self::connect(null, null, null, null, null);
         }
 
+        return self::fromUrl($url);
+    }
+
+    /**
+     * Conecta con una URL concreta, sin pasar por `DATABASE_URL`: es lo que necesita el
+     * reinicio del demo, que se conecta con el rol dueño del esquema mientras la
+     * aplicación sigue usando el suyo.
+     */
+    public static function fromUrl(string $url): PDO
+    {
         $parts = parse_url($url);
         if ($parts === false || ! isset($parts['scheme'])) {
             throw new RuntimeException('DATABASE_URL no es una URL válida');

@@ -1,0 +1,33 @@
+# OpenClockIn · demo pública · reinicio diario de datos
+#
+# Instalación (cronie o vixie-cron, Debian/Ubuntu):
+#
+#   install -o root -g root -m 0644 deploy/cron/openclockin-demo-reset \
+#           /etc/cron.d/openclockin-demo-reset
+#   install -o root -g openclockin -m 0640 /dev/null /etc/openclockin/demo.env
+#   install -o openclockin -g openclockin -m 0600 /dev/null \
+#           /var/log/openclockin-demo-reset.log
+#
+# `/etc/openclockin/demo.env` lleva la cadena de conexión del rol de reset, que es un
+# secreto: por eso se lee de un fichero 0640 en vez de escribirse aquí, donde cualquiera
+# con acceso de lectura a /etc/cron.d lo vería. Variables que espera:
+#
+#   OPENCLOCKIN_DEMO_RESET_URL=postgres://oc_demo_reset:…@db:5432/oc_demo
+#   OPENCLOCKIN_DEMO_APP_ROLE=oc_demo_app
+#   OPENCLOCKIN_DEMO_PASSWORD=…        (la pública del demo, la de docs/DEMO.md)
+#
+# `CRON_TZ` es obligatorio: sin él el cron dispara a las 04:00 del reloj del sistema, que
+# en el contenedor es UTC, y el reinicio caería a las 22:00 del día anterior en México,
+# en mitad de la jornada del demo.
+#
+# Si el servicio se gestiona con systemd en vez de con cron, el equivalente es un timer con
+# `OnCalendar=*-*-* 04:00:00 America/Mexico_City` que ejecute el mismo comando con el mismo
+# `EnvironmentFile=`.
+
+CRON_TZ=America/Mexico_City
+SHELL=/bin/sh
+PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MAILTO=""
+
+# m   h  dom mon dow usuario      comando
+0     4  *   *   *   openclockin  set -a; . /etc/openclockin/demo.env; set +a; /usr/local/bin/php /srv/openclockin/bin/demo-reset >> /var/log/openclockin-demo-reset.log 2>&1

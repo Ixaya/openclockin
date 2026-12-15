@@ -1,0 +1,184 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * php bin/demo-reset
+ *
+ * Reinicio diario de la demo pública: borra el esquema, aplica las migraciones, devuelve
+ * los permisos al rol de la aplicación y vuelve a sembrar los datos sintéticos.
+ *
+ * Variables de entorno:
+ *
+ *  · `OPENCLOCKIN_DEMO_RESET_URL` **(obligatoria)** — cadena de conexión del rol dueño del
+ *    esquema (`oc_demo_reset`). No se usa `DATABASE_URL`: el reinicio nunca debe caer en la
+ *    base con la que se está desarrollando.
+ *  · `OPENCLOCKIN_DEMO_DB` — nombre de la base que se permite resetear. Por defecto
+ *    `oc_demo`. Si la URL apunta a otra base, el comando se niega y sale con 1: es la
+ *    guarda que impide borrar una base de desarrollo por un `export` de más.
+ *  · `OPENCLOCKIN_DEMO_SEED_URL` — cadena del rol de siembra, si es distinto del de reset.
+ *  · `OPENCLOCKIN_DEMO_APP_ROLE` — rol con el que corre el demo; se le re-aplican los
+ *    permisos después de migrar, porque el `DROP SCHEMA` se los lleva por delante. Sin
+ *    esta variable el reset deja la base sin permisos para la aplicación y se avisa.
+ *  · `OPENCLOCKIN_DEMO_LOCK` — ruta del fichero de cerrojo. Por defecto
+ *    `<tmp>/openclockin-demo-reset.lock`.
+ *  · `OPENCLOCKIN_DEMO_PASSWORD` — contraseña pública de las cuentas del demo.
+ *
+ * Salidas: 0 si el reinicio quedó completo · 1 si algo falló (el cron avisa) · 2 si falta
+ * configuración · 3 si ya hay otro reinicio en marcha.
+ */
+
+use OpenClockIn\Db;
+use OpenClockIn\Migrator;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+/** Base que el reinicio tiene permitido tocar si nadie dice otra cosa. */
+const DEMO_BASE_POR_DEFECTO = 'oc_demo';
+
+foreach (array_slice($argv, 1) as $argument) {
+    if ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/demo-reset\n");
+        fwrite(STDOUT, "  exige OPENCLOCKIN_DEMO_RESET_URL y sólo actúa sobre \$OPENCLOCKIN_DEMO_DB (por defecto oc_demo)\n");
+        exit(0);
+    }
+
+    fwrite(STDERR, "argumento desconocido: {$argument}\n");
+    exit(2);
+}
+
+$url = getenv('OPENCLOCKIN_DEMO_RESET_URL');
+if (! is_string($url) || trim($url) === '') {
+    fwrite(STDERR, "error: falta OPENCLOCKIN_DEMO_RESET_URL (rol dueño del esquema del demo)\n");
+    exit(2);
+}
+
+$base = ltrim((string) parse_url($url, PHP_URL_PATH), '/');
+$permitida = getenv('OPENCLOCKIN_DEMO_DB');
+if (! is_string($permitida) || $permitida === '') {
+    $permitida = DEMO_BASE_POR_DEFECTO;
+}
+
+if ($base !== $permitida) {
+    fwrite(STDERR, sprintf(
+        "error: me niego a resetear \"%s\": el reset del demo sólo toca \"%s\" (OPENCLOCKIN_DEMO_DB)\n",
+        $base === '' ? '(sin nombre de base)' : $base,
+        $permitida,
+    ));
+    exit(1);
+}
+
+$lockPath = getenv('OPENCLOCKIN_DEMO_LOCK');
+if (! is_string($lockPath) || $lockPath === '') {
+    $lockPath = sys_get_temp_dir() . '/openclockin-demo-reset.lock';
+}
+
+$lock = fopen($lockPath, 'c');
+if ($lock === false) {
+    fwrite(STDERR, "error: no pude abrir el cerrojo {$lockPath}\n");
+    exit(1);
+}
+if (! flock($lock, LOCK_EX | LOCK_NB)) {
+    // Dos reinicios a la vez sobre el mismo esquema se pisan: uno borra lo que el otro
+    // acaba de migrar. Mejor que el segundo se vaya sin tocar nada y con salida 3.
+    fwrite(STDERR, "error: ya hay un reinicio del demo en marcha ({$lockPath})\n");
+    exit(3);
+}
+
+try {
+    $started = microtime(true);
+    $pdo = Db::fromUrl($url);
+
+    // DROP del esquema y no de la base: se puede ejecutar con el rol dueño del esquema, no
+    // hace falta ser dueño de la base ni cerrar las conexiones de la aplicación, y es
+    // reversible en el mismo paso (CREATE inmediato).
+    $pdo->exec('DROP SCHEMA IF EXISTS public CASCADE');
+    $pdo->exec('CREATE SCHEMA public');
+
+    $applied = (new Migrator($pdo, dirname(__DIR__) . '/db/migrations'))->up();
+    $granted = grantAppRole($pdo, (string) (getenv('OPENCLOCKIN_DEMO_APP_ROLE') ?: ''));
+
+    seed();
+
+    fwrite(STDOUT, sprintf(
+        "demo reiniciada: %s · migraciones [%s] · permisos %s · %.1f s\n",
+        $base,
+        implode(', ', $applied),
+        $granted ? 're-aplicados a ' . (getenv('OPENCLOCKIN_DEMO_APP_ROLE') ?: '') : 'NO re-aplicados (falta OPENCLOCKIN_DEMO_APP_ROLE)',
+        microtime(true) - $started,
+    ));
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: ' . $e->getMessage() . "\n");
+    exit(1);
+} finally {
+    flock($lock, LOCK_UN);
+    fclose($lock);
+}
+
+/**
+ * Devuelve al rol de la aplicación los permisos que el `DROP SCHEMA` se llevó: sin esto la
+ * demo queda viva a medias (el esquema está, pero la aplicación no puede leer ni fichar)
+ * hasta que alguien entre a mano, que es exactamente lo que el reinicio tiene que evitar.
+ */
+function grantAppRole(PDO $pdo, string $role): bool
+{
+    if ($role === '') {
+        return false;
+    }
+    if (preg_match('/^[a-z_][a-z0-9_]{0,62}$/', $role) !== 1) {
+        throw new RuntimeException('OPENCLOCKIN_DEMO_APP_ROLE no es un nombre de rol válido: ' . $role);
+    }
+
+    $pdo->exec(sprintf('GRANT USAGE ON SCHEMA public TO %s', $role));
+    // Lectura del estado de las migraciones: la necesita `/salud`.
+    $pdo->exec(sprintf('GRANT SELECT ON schema_migration TO %s', $role));
+    // Libro append-only: INSERT y SELECT, nada de UPDATE ni DELETE (lo impide la 0002).
+    $pdo->exec(sprintf(
+        'GRANT SELECT, INSERT, REFERENCES ON punch, punch_correction, seal, seal_refresh, evidence_bundle TO %s',
+        $role,
+    ));
+    // Tablas que sí se actualizan: personas, centros, cuentas, sesiones y la memoria del
+    // `_idem`. `shift` se lee; la v1 lo deriva de las marcas.
+    $pdo->exec(sprintf(
+        'GRANT SELECT, INSERT, UPDATE, DELETE ON site, worker, account, session, punch_idem, shift TO %s',
+        $role,
+    ));
+
+    return true;
+}
+
+/** La semilla corre en su propio proceso, con el rol de siembra si está definido. */
+function seed(): void
+{
+    $seedUrl = getenv('OPENCLOCKIN_DEMO_SEED_URL');
+    if (! is_string($seedUrl) || $seedUrl === '') {
+        $seedUrl = (string) getenv('OPENCLOCKIN_DEMO_RESET_URL');
+    }
+
+    $environment = array_filter([
+        'PATH' => getenv('PATH') ?: '/usr/local/bin:/usr/bin:/bin',
+        'DATABASE_URL' => $seedUrl,
+        'OPENCLOCKIN_DEMO_PASSWORD' => getenv('OPENCLOCKIN_DEMO_PASSWORD') ?: '',
+    ], static fn (string $value): bool => $value !== '');
+
+    $command = [PHP_BINARY, dirname(__DIR__) . '/bin/seed-demo', '--quiet'];
+    $descriptors = [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+    $process = proc_open($command, $descriptors, $pipes, dirname(__DIR__), $environment);
+    if (! is_resource($process)) {
+        throw new RuntimeException('no pude lanzar bin/seed-demo');
+    }
+
+    fclose($pipes[0]);
+    $output = (string) stream_get_contents($pipes[1]);
+    $errors = (string) stream_get_contents($pipes[2]);
+    fclose($pipes[1]);
+    fclose($pipes[2]);
+    $exit = proc_close($process);
+
+    if ($exit !== 0) {
+        throw new RuntimeException(sprintf('la semilla falló (salida %d): %s', $exit, trim($errors . $output)));
+    }
+
+    fwrite(STDOUT, rtrim($output) . "\n");
+}
