@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace OpenClockIn;
 
+use OpenClockIn\Timestamp\TimestampException;
+use OpenClockIn\Timestamp\TstInfo;
 use PDO;
 use RuntimeException;
 
@@ -18,8 +20,12 @@ use RuntimeException;
  *   3. que SHA-256 del documento sea el record_hash guardado (documento ↔ hash);
  *   4. que la constancia tenga como huella ese mismo hash, y que el token, verificado
  *      por openssl, comprometa exactamente esa huella (hash ↔ sello);
- *   5. que los refrendos refrenden el token anterior (A.4.2.f), no otra cosa;
- *   6. que cada corrección apunte al hash de la marca que corrige (cadena lineal).
+ *   5. que los metadatos del sello (política, serial y genTime) se re-deriven del token y
+ *      coincidan con las columnas: la firma cubre el token, no las columnas, así que una
+ *      columna retocada deja la fila mintiendo aunque la firma siga siendo válida;
+ *   6. que los refrendos refrenden el token anterior (A.4.2.f), no otra cosa, y que sus
+ *      metadatos también salgan del token refrendado;
+ *   7. que cada corrección apunte al hash de la marca que corrige (cadena lineal).
  */
 final class ChainVerifier
 {
@@ -122,6 +128,7 @@ final class ChainVerifier
 
         $seal = $this->fetchRow(
             'SELECT uid, punch_uid, policy_oid, serial_number, gen_time, tsa_subject,
+                    to_char(gen_time AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS gen_time_canon,
                     encode(message_imprint, \'hex\') AS message_imprint_hex,
                     encode(token_sha256, \'hex\') AS token_sha256_hex,
                     encode(token, \'base64\') AS token_b64
@@ -137,6 +144,7 @@ final class ChainVerifier
         if ($seal !== null) {
             foreach ($this->fetchAll(
                 'SELECT uid, seal_uid, policy_oid, serial_number, gen_time,
+                        to_char(gen_time AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS gen_time_canon,
                         encode(message_imprint, \'hex\') AS message_imprint_hex,
                         encode(token_sha256, \'hex\') AS token_sha256_hex,
                         encode(token, \'base64\') AS token_b64
@@ -208,6 +216,11 @@ final class ChainVerifier
             $tokenShaOk ? 'token sha256:' . $tokenSha : 'el token guardado NO corresponde a su sha256',
         );
 
+        $tstInfo = $this->tstInfoOf($token, 'sello', $checks);
+        if ($tstInfo !== null) {
+            $this->checkStampMetadata('sello', $tstInfo, $seal, $checks);
+        }
+
         $openssl = $this->timestampAuthority?->verify($token, $imprint)
             ?? ['status' => 'skipped', 'detail' => 'verificación externa no configurada'];
 
@@ -258,6 +271,11 @@ final class ChainVerifier
             $tokenShaOk,
             $tokenShaOk ? 'token del refrendo íntegro' : 'el token del refrendo NO corresponde a su sha256',
         );
+
+        $tstInfo = $this->tstInfoOf($token, 'refrendo', $checks);
+        if ($tstInfo !== null) {
+            $this->checkStampMetadata('refrendo', $tstInfo, $refresh, $checks);
+        }
 
         $openssl = $this->timestampAuthority?->verify($token, $imprint)
             ?? ['status' => 'skipped', 'detail' => 'verificación externa no configurada'];
@@ -326,6 +344,74 @@ final class ChainVerifier
             'corrects_hash' => $correction['corrects_hash_hex'],
             'record_hash' => $correction['record_hash_hex'],
         ];
+    }
+
+    /**
+     * TSTInfo del token, o un fallo explícito si el token no se deja leer: un token cuyos
+     * metadatos no se pueden extraer no confirma las columnas.
+     *
+     * @param list<array<string, mixed>> $checks
+     */
+    private function tstInfoOf(string $token, string $prefix, array &$checks): ?TstInfo
+    {
+        try {
+            $tstInfo = TstInfo::fromTimestampToken($token);
+        } catch (TimestampException $e) {
+            $checks[] = $this->check(
+                $prefix . '·tstinfo',
+                false,
+                'el token no expone un TSTInfo legible: ' . $e->getMessage(),
+            );
+
+            return null;
+        }
+
+        $checks[] = $this->check($prefix . '·tstinfo', true, 'metadatos leídos del propio token');
+
+        return $tstInfo;
+    }
+
+    /**
+     * Compara los metadatos guardados en columnas con los que dice el token.
+     *
+     * La firma del PSC cubre el token, no estas columnas: son una copia que el documento de
+     * evidencia muestra (A.4.2) y que hasta ahora nadie revalidaba. Si se retoca una columna,
+     * la firma sigue siendo válida y la fila miente; aquí se nombra el campo que no cuadra.
+     *
+     * @param array<string, mixed> $row
+     * @param list<array<string, mixed>> $checks
+     */
+    private function checkStampMetadata(string $prefix, TstInfo $tstInfo, array $row, array &$checks): void
+    {
+        $storedPolicy = (string) $row['policy_oid'];
+        $derivedPolicy = $tstInfo->policy();
+        $checks[] = $this->check(
+            $prefix . '·política',
+            hash_equals($storedPolicy, $derivedPolicy),
+            $storedPolicy === $derivedPolicy
+                ? 'policy_oid ' . $derivedPolicy . ' = la del token'
+                : sprintf('la columna policy_oid dice %s y el token dice %s', $storedPolicy, $derivedPolicy),
+        );
+
+        $storedSerial = (string) $row['serial_number'];
+        $derivedSerial = $tstInfo->serialNumber();
+        $checks[] = $this->check(
+            $prefix . '·serial',
+            hash_equals($storedSerial, $derivedSerial),
+            $storedSerial === $derivedSerial
+                ? 'serial_number ' . $derivedSerial . ' = el del token'
+                : sprintf('la columna serial_number dice %s y el token dice %s', $storedSerial, $derivedSerial),
+        );
+
+        $storedGenTime = (string) $row['gen_time_canon'];
+        $derivedGenTime = Instant::toCanonical($tstInfo->genTime());
+        $checks[] = $this->check(
+            $prefix . '·genTime',
+            hash_equals($storedGenTime, $derivedGenTime),
+            $storedGenTime === $derivedGenTime
+                ? 'gen_time ' . $derivedGenTime . ' = el del token'
+                : sprintf('la columna gen_time dice %s y el token dice %s', $storedGenTime, $derivedGenTime),
+        );
     }
 
     /** @return array{name: string, ok: bool, detail: string} */
