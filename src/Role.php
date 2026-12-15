@@ -41,4 +41,13 @@ enum Role: string
     {
         return $this !== self::Worker;
     }
+
+    /**
+     * Corregir una marca es acto de supervisión: no lo hace quien ficha. El rol se lee de
+     * la base en cada petición, así que quitarlo surte efecto en el clic siguiente.
+     */
+    public function mayCorrectPunches(): bool
+    {
+        return $this !== self::Worker;
+    }
 }
