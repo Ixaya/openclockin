@@ -16,6 +16,7 @@ use OpenClockIn\Instant;
 use OpenClockIn\LoginRejected;
 use OpenClockIn\PunchReader;
 use OpenClockIn\Role;
+use OpenClockIn\Salud;
 use OpenClockIn\Session;
 use OpenClockIn\Staff;
 use OpenClockIn\TipoMarca;
@@ -37,8 +38,15 @@ final class App
 {
     private ?string $serverInstant = null;
 
-    public function __construct(private readonly PDO $pdo)
+    private readonly string $migrationsDirectory;
+
+    /**
+     * @param string|null $migrationsDirectory dónde están los `*.up.sql`; `/salud` los compara
+     *                                         con lo aplicado para saber si el esquema va al día
+     */
+    public function __construct(private readonly PDO $pdo, ?string $migrationsDirectory = null)
     {
+        $this->migrationsDirectory = $migrationsDirectory ?? dirname(__DIR__, 2) . '/db/migrations';
     }
 
     public function handle(Request $request): Response
@@ -115,13 +123,23 @@ final class App
         return $response;
     }
 
+    /**
+     * `GET /salud`: público, sin sesión y sin escribir en la base. Es lo que mira el
+     * healthcheck del contenedor y la verificación del reinicio diario del demo, así que
+     * contesta 200 sólo si la base responde, las migraciones están al día y la semilla está
+     * puesta (ver `Salud`). El cuerpo es corto a propósito: `{"ok":true,"migraciones":"0004",
+     * "trabajadores":6}`.
+     */
     private function health(): Response
     {
-        return Response::json([
-            'ok' => true,
-            'ahora_utc' => $this->serverInstant(),
-            'php' => PHP_VERSION,
-        ]);
+        $demoSite = getenv('OPENCLOCKIN_DEMO_SITE');
+        $salud = (new Salud(
+            $this->pdo,
+            $this->migrationsDirectory,
+            is_string($demoSite) && $demoSite !== '' ? $demoSite : Salud::DEMO_SITE_POR_DEFECTO,
+        ))->estado();
+
+        return Response::json($salud['body'], $salud['status']);
     }
 
     private function loginForm(Request $request, Session $session): Response

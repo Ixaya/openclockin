@@ -217,15 +217,28 @@ final class HttpAppTest extends LedgerTestCase
         self::assertSame('/entrar?motivo=sesion', $this->get('/panel', $cookie)->headers['Location']);
     }
 
-    public function testHealthIsPublicAndReadsTheDatabaseClock(): void
+    public function testHealthIsPublicAndSaysWhetherTheDemoIsReady(): void
     {
+        // Sin el centro del demo la salud no puede ser 200: no hay semilla.
+        $notReady = $this->app()->handle(new Request('GET', '/salud'));
+        self::assertSame(503, $notReady->status);
+        self::assertSame('no-store', $notReady->headers['Cache-Control'] ?? '');
+
+        $this->database->pdo()->exec(
+            "INSERT INTO site (code, name, timezone)
+             VALUES ('DEMO-01', 'Centro Sintético DEMO-01', 'America/Mexico_City')"
+        );
+
         $response = $this->app()->handle(new Request('GET', '/salud'));
 
         self::assertSame(200, $response->status);
-        /** @var array{ok: bool, ahora_utc: string} $data */
+        /** @var array{ok: bool, migraciones: string, trabajadores: int} $data */
         $data = json_decode($response->body, true, 512, JSON_THROW_ON_ERROR);
         self::assertTrue($data['ok']);
-        self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/', $data['ahora_utc']);
+        self::assertSame('0004', $data['migraciones']);
+        self::assertSame(1, $data['trabajadores']);
+        self::assertSame('no-store', $response->headers['Cache-Control'] ?? '');
+        self::assertArrayNotHasKey('Set-Cookie', $response->headers, 'la salud es pública y no abre sesión');
     }
 
     public function testAnUnknownRouteIsNotFound(): void

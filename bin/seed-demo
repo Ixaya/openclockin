@@ -1,0 +1,244 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * php bin/seed-demo [--workers=6] [--days=30] [--site=DEMO-01] [--quiet]
+ *
+ * Siembra sintética del demo público: un centro, personas de prueba, 30 días de marcas
+ * anteriores y las cuentas con las que se entra sin registro.
+ *
+ * Tres reglas que no se negocian:
+ *
+ *  · **Nada de datos de personas reales.** Los nombres son «Trabajadora de Prueba NN» y
+ *    los códigos EMP-NNN. Ni correos ni teléfonos en ningún campo: la auditoría del demo
+ *    hace `grep` sobre la base sembrada y sobre el HTML servido.
+ *  · **Las marcas se escriben por la API del producto** (`Ledger::appendPunch()`), no con
+ *    `INSERT` a mano. El documento canónico y su hash los pone el producto; un `INSERT`
+ *    directo no pasaría los triggers de la 0002 y dejaría un libro que `bin/verify-chain`
+ *    no puede verificar.
+ *  · **Idempotente.** Correrla dos veces no duplica una sola fila: el centro, las personas
+ *    y las cuentas chocan contra su código y no hacen nada; las marcas se buscan por su
+ *    clave natural (trabajador + día de trabajo + tipo) antes de escribirlas. Por eso el
+ *    reinicio diario puede llamarla sin miedo.
+ *
+ * La contraseña de las cuentas del demo es pública a propósito: es un demo y está escrito
+ * en docs/DEMO.md. Se lee de `OPENCLOCKIN_DEMO_PASSWORD` sólo para poder cambiarla sin
+ * tocar código.
+ *
+ * Salida: 0 si la semilla quedó completa, 1 si algo falló, 2 si un argumento no vale.
+ */
+
+use OpenClockIn\Auth;
+use OpenClockIn\Db;
+use OpenClockIn\Instant;
+use OpenClockIn\Ledger;
+use OpenClockIn\PunchRecord;
+use OpenClockIn\Uuid;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+/** Zona del centro del demo: la del dueño, la misma del cron de reinicio. */
+const DEMO_ZONA = 'America/Mexico_City';
+
+const DEMO_CLAVE_POR_DEFECTO = 'demo-publica';
+
+/** Cuenta para la superficie administrativa; sin persona enlazada, como `bin/seed-admin`. */
+const DEMO_CUENTA_ADMIN = 'admin-demo';
+
+$workers = 6;
+$days = 30;
+$siteCode = 'DEMO-01';
+$quiet = false;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if (str_starts_with($argument, '--workers=')) {
+        $workers = (int) substr($argument, 10);
+        continue;
+    }
+    if (str_starts_with($argument, '--days=')) {
+        $days = (int) substr($argument, 7);
+        continue;
+    }
+    if (str_starts_with($argument, '--site=')) {
+        $siteCode = substr($argument, 7);
+        continue;
+    }
+    if ($argument === '--quiet' || $argument === '-q') {
+        $quiet = true;
+        continue;
+    }
+    if ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/seed-demo [--workers=6] [--days=30] [--site=DEMO-01] [--quiet]\n");
+        fwrite(STDOUT, "  --workers  personas de prueba (1..99)\n");
+        fwrite(STDOUT, "  --days     días de marcas anteriores por persona (1..90)\n");
+        fwrite(STDOUT, "  la contraseña del demo se lee de OPENCLOCKIN_DEMO_PASSWORD\n");
+        exit(0);
+    }
+
+    fwrite(STDERR, "argumento desconocido: {$argument}\n");
+    exit(2);
+}
+
+if ($workers < 1 || $workers > 99) {
+    fwrite(STDERR, "error: --workers tiene que estar entre 1 y 99\n");
+    exit(2);
+}
+if ($days < 1 || $days > 90) {
+    fwrite(STDERR, "error: --days tiene que estar entre 1 y 90\n");
+    exit(2);
+}
+if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $siteCode) !== 1) {
+    fwrite(STDERR, "error: --site no es un código válido (sólo [A-Za-z0-9._-])\n");
+    exit(2);
+}
+
+$password = getenv('OPENCLOCKIN_DEMO_PASSWORD');
+if (! is_string($password) || $password === '') {
+    $password = DEMO_CLAVE_POR_DEFECTO;
+}
+
+try {
+    // Una sola vez para todas las cuentas: el demo tiene una sola contraseña pública y
+    // siete bcrypt de coste 12 no hacen el reinicio más seguro, sólo más lento.
+    Auth::assertPassword($password);
+    $hash = Auth::hash($password);
+
+    $pdo = Db::fromEnv();
+    $ledger = new Ledger($pdo);
+
+    // ---------------------------------------------------------------- centro
+    $nuevo = $pdo->prepare(
+        'INSERT INTO site (code, name, timezone) VALUES (:code, :name, :tz)
+         ON CONFLICT (code) DO NOTHING RETURNING uid'
+    );
+    $nuevo->execute([
+        ':code' => $siteCode,
+        ':name' => sprintf('Centro Sintético %s', $siteCode),
+        ':tz' => DEMO_ZONA,
+    ]);
+    $siteCreated = $nuevo->fetchColumn() !== false;
+
+    // ------------------------------------------------------------- personas
+    $nuevoWorker = $pdo->prepare(
+        'INSERT INTO worker (code, full_name) VALUES (:code, :name)
+         ON CONFLICT (code) DO NOTHING RETURNING uid'
+    );
+    $nuevaCuenta = $pdo->prepare(
+        'INSERT INTO account (worker_id, code, role, password_hash)
+         SELECT uid, :login, :role, :hash FROM worker WHERE code = :worker
+         ON CONFLICT DO NOTHING RETURNING uid'
+    );
+
+    $codes = [];
+    $workersCreated = 0;
+    for ($i = 1; $i <= $workers; $i++) {
+        $code = sprintf('EMP-%03d', $i);
+        $codes[] = $code;
+
+        $nuevoWorker->execute([':code' => $code, ':name' => sprintf('Trabajadora de Prueba %02d', $i)]);
+        if ($nuevoWorker->fetchColumn() !== false) {
+            $workersCreated++;
+        }
+
+        $nuevaCuenta->execute([
+            ':login' => $code,
+            ':role' => 'worker',
+            ':hash' => $hash,
+            ':worker' => $code,
+        ]);
+        $nuevaCuenta->fetchAll();
+    }
+
+    $nuevaCuentaAdmin = $pdo->prepare(
+        'INSERT INTO account (worker_id, code, role, password_hash)
+         VALUES (NULL, :login, :role, :hash)
+         ON CONFLICT DO NOTHING'
+    );
+    $nuevaCuentaAdmin->execute([
+        ':login' => DEMO_CUENTA_ADMIN,
+        ':role' => 'admin',
+        ':hash' => $hash,
+    ]);
+
+    // --------------------------------------------------------------- marcas
+    // El calendario lo pone PostgreSQL: los días son los 30 anteriores al de hoy **en la
+    // zona del centro**, y cada hora local se convierte a UTC en la misma consulta. Las
+    // horas son fijas para que la semilla sea repetible y el informe tenga siempre el
+    // mismo aspecto: entrada 09:00, comida 13:00-14:00, salida 18:00.
+    $grid = $pdo->prepare(
+        'SELECT to_char(d.dia, \'YYYY-MM-DD\') AS dia,
+                m.tipo,
+                to_char(((d.dia + m.hora) AT TIME ZONE :zona_hora) AT TIME ZONE \'UTC\',
+                        \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS instante
+           FROM (SELECT ((now() AT TIME ZONE :zona_dia)::date - g) AS dia
+                   FROM generate_series(1, :dias) AS g) AS d
+           CROSS JOIN (VALUES (\'in\', time \'09:00\'),
+                              (\'meal_start\', time \'13:00\'),
+                              (\'meal_end\', time \'14:00\'),
+                              (\'out\', time \'18:00\')) AS m(tipo, hora)
+          ORDER BY d.dia, m.hora'
+    );
+
+    $existe = $pdo->prepare(
+        'SELECT 1
+           FROM punch p JOIN worker w ON w.uid = p.worker_id
+          WHERE w.code = :worker
+            AND p.shift_date = :dia
+            AND p.kind = :tipo
+            AND p.supersedes_uid IS NULL
+          LIMIT 1'
+    );
+
+    $written = 0;
+    $skipped = 0;
+    foreach ($codes as $code) {
+        $grid->execute([':zona_dia' => DEMO_ZONA, ':zona_hora' => DEMO_ZONA, ':dias' => $days]);
+        foreach ($grid->fetchAll() as $row) {
+            $existe->execute([':worker' => $code, ':dia' => $row['dia'], ':tipo' => $row['tipo']]);
+            if ($existe->fetchColumn() !== false) {
+                $skipped++;
+                continue;
+            }
+
+            $ledger->appendPunch(new PunchRecord(
+                Uuid::v4(),
+                $code,
+                $siteCode,
+                (string) $row['dia'],
+                (string) $row['tipo'],
+                Instant::fromCanonical((string) $row['instante']),
+                'web',
+            ));
+            $written++;
+        }
+
+        if (! $quiet) {
+            fwrite(STDOUT, sprintf("%s: %d marcas\n", $code, $written));
+        }
+    }
+
+    if ($quiet) {
+        fwrite(STDOUT, sprintf(
+            "demo sembrada: centro %s (%s) · %d personas (%d nuevas) · %d marcas nuevas · %d ya estaban\n",
+            $siteCode,
+            $siteCreated ? 'nuevo' : 'ya existía',
+            count($codes),
+            $workersCreated,
+            $written,
+            $skipped,
+        ));
+    } else {
+        fwrite(STDOUT, sprintf(
+            "centro %s · %d personas · %d marcas nuevas · %d ya estaban · cuentas con la clave del demo\n",
+            $siteCode,
+            count($codes),
+            $written,
+            $skipped,
+        ));
+    }
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: ' . $e->getMessage() . "\n");
+    exit(1);
+}
