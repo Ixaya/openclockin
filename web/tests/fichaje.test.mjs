@@ -203,15 +203,25 @@ test('un formulario que miente sobre la hora no cambia el instante guardado', as
   )
 })
 
-test('sin sellado no hay constancia: la confirmación dice «en cola de sellado» y nunca «sellada»', async () => {
+test('sin PSC la confirmación dice «Sello de pruebas» y nunca «sellada» ni «listo»', async () => {
   const jar = tarro()
   await entrar(jar, EMP_2)
   const respuesta = await form('/fichar', { ...(await formulario(jar)), tipo: 'salida' }, jar)
   const confirmacion = await html(rutaDe(respuesta.ubicacion), jar)
 
-  assert.ok(/En cola de sellado/.test(confirmacion.cuerpo), 'no dice que está en cola')
-  assert.ok(/todavía no hay constancia/.test(confirmacion.cuerpo), 'no aclara que no hay constancia')
-  assert.ok(!/>Sellada</.test(confirmacion.cuerpo), 'dice «Sellada» sin sello')
+  assert.ok(
+    /Sello de pruebas: lo emitió el transporte de pruebas de OpenClockIn, no un prestador de servicios de certificación acreditado/.test(
+      confirmacion.cuerpo
+    ),
+    'la confirmación no dice de dónde salió el sello'
+  )
+  assert.ok(
+    /Acredita que este registro existía en ese instante y no se alteró después; no es una constancia NOM-151\./.test(
+      confirmacion.cuerpo
+    ),
+    'la confirmación no dice qué acredita el sello de pruebas'
+  )
+  assert.ok(!/>Sellada</.test(confirmacion.cuerpo), 'dice «Sellada» sin PSC contratado')
   assert.ok(!/listo/i.test(confirmacion.cuerpo), 'dice «listo» cuando sólo está guardada')
 })
 
@@ -306,6 +316,116 @@ test('los datos de ejemplo son identidades de prueba: ni nombres plausibles ni c
   assert.ok(/Trabajador de Prueba/.test(fichar.cuerpo), 'no se identifica a la persona de prueba')
 })
 
+test('el aviso de demo viaja en el HTML del servidor de la portada y del terminal', async () => {
+  const jar = tarro()
+  await entrar(jar, EMP_2)
+
+  for (const ruta of ['/', `/t/${CENTRO.codigo}`]) {
+    const { estado, cuerpo } = await html(ruta, jar)
+    assert.equal(estado, 200, `${ruta} no se sirvió`)
+
+    const avisos = (cuerpo.match(/sello de pruebas/gi) ?? []).length
+    assert.ok(avisos >= 1, `${ruta} no trae el aviso de sello de pruebas en el HTML del servidor`)
+    assert.ok(
+      /Demo pública · datos sintéticos · se reinicia cada día/.test(cuerpo),
+      `${ruta} no dice que es un demo con datos sintéticos`
+    )
+    assert.ok(
+      /<meta name="description" content="Demo pública de un reloj checador con sellos de prueba"/.test(
+        cuerpo
+      ),
+      `${ruta} no describe el demo en la metadescripción`
+    )
+    assert.equal(
+      (cuerpo.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? []).length,
+      0,
+      `${ruta} publica un correo`
+    )
+    // La banda es lo primero que se puede leer: va antes del `main`.
+    const banda = cuerpo.indexOf('banda-demo')
+    const principal = cuerpo.indexOf('<main')
+    assert.ok(banda > -1 && banda < principal, `${ruta} pinta el aviso después del contenido`)
+  }
+})
+
+test('la portada del demo contesta 200 sin sesión y lleva al terminal', async () => {
+  const jar = tarro()
+  const portada = await html('/', jar)
+  assert.equal(portada.estado, 200, `la portada contestó ${portada.estado} sin sesión`)
+  assert.ok(/Demo pública · datos sintéticos · se reinicia cada día/.test(portada.cuerpo))
+  assert.ok(
+    /href="\/t\/DEMO-01"/.test(portada.cuerpo),
+    'la portada no enlaza al terminal del centro del demo'
+  )
+  assert.equal(
+    (portada.cuerpo.match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) ?? []).length,
+    0,
+    'la portada publica un correo'
+  )
+})
+
+test('el terminal del demo se recorre en dos toques, sin PIN, y la marca lleva sello de pruebas', async () => {
+  const jar = tarro()
+  const pad = await html(`/t/${CENTRO.codigo}`, jar)
+  assert.equal(pad.estado, 200)
+  assert.ok(/Entrada rápida de demostración/.test(pad.cuerpo), 'el terminal no ofrece la entrada del demo')
+  assert.ok(
+    new RegExp(`name="trabajador" value="${PERSONAS[0].codigo}"`).test(pad.cuerpo),
+    'la lista corta no trae a la persona de prueba'
+  )
+
+  // Toque 1: elegir a la persona de la lista, sin PIN.
+  const identificado = await form(
+    `/t/${CENTRO.codigo}/demo/identificar`,
+    { _csrf: campo(pad.cuerpo, '_csrf'), trabajador: PERSONAS[0].codigo },
+    jar
+  )
+  assert.equal(identificado.estado, 303)
+  assert.equal(
+    rutaDe(identificado.ubicacion),
+    `/t/${CENTRO.codigo}`,
+    `la identificación del demo no volvió al terminal: ${identificado.ubicacion}`
+  )
+
+  // Toque 2: el botón de fichar de la pantalla del centro.
+  const pantalla = await html(`/t/${CENTRO.codigo}`, jar)
+  assert.ok(/Demostración\./.test(pantalla.cuerpo), 'no dice que la identificación es del demo')
+  assert.ok(
+    new RegExp(`action="/t/${CENTRO.codigo}/demo/fichar"`).test(pantalla.cuerpo),
+    'el botón de fichar no apunta al demo'
+  )
+  const respuesta = await form(
+    `/t/${CENTRO.codigo}/demo/fichar`,
+    {
+      _csrf: campo(pantalla.cuerpo, '_csrf'),
+      _idem: campo(pantalla.cuerpo, '_idem'),
+      tipo: 'entrada'
+    },
+    jar
+  )
+  assert.equal(respuesta.estado, 303)
+  assert.ok(/marca=/.test(respuesta.ubicacion), `la marca no se creó: ${respuesta.ubicacion}`)
+  assert.ok(
+    rutaDe(respuesta.ubicacion).startsWith(`/t/${CENTRO.codigo}`),
+    `la confirmación se fue a ${respuesta.ubicacion}`
+  )
+
+  const confirmacion = await html(rutaDe(respuesta.ubicacion), jar)
+  assert.equal(confirmacion.estado, 200)
+  assert.ok(/Sello de pruebas/.test(confirmacion.cuerpo), 'la confirmación no dice que el sello es de pruebas')
+  assert.ok(!/>Sellada</.test(confirmacion.cuerpo), 'la confirmación dice «Sellada» sin PSC')
+
+  // «Siguiente persona» devuelve el terminal a la lista: la sesión no se queda pegada.
+  const salida = await form(
+    `/t/${CENTRO.codigo}/demo/salir`,
+    { _csrf: campo(confirmacion.cuerpo, '_csrf') },
+    jar
+  )
+  assert.equal(salida.estado, 303)
+  const despues = await html(`/t/${CENTRO.codigo}`, jar)
+  assert.ok(/Entrada rápida de demostración/.test(despues.cuerpo), 'el terminal no volvió a la lista')
+})
+
 test('el terminal no identifica a nadie mientras el API no sirva esa ruta', async () => {
   const jar = tarro()
   const pad = await html(`/t/${CENTRO.codigo}`, jar)
@@ -330,9 +450,12 @@ test('el terminal no identifica a nadie mientras el API no sirva esa ruta', asyn
     /todavía no sirve la identificación del terminal/.test(aviso.cuerpo),
     'no se explica el motivo'
   )
+  // La lista corta del demo sí trae nombres, y es a propósito: son seis cuentas sintéticas y
+  // públicas del demo, no las personas que conoce el API. Lo que no puede haber es una
+  // identificación: ni la del aparato ni la de la lista.
   assert.ok(
-    !/Trabajadora de Prueba|Trabajador de Prueba/.test(aviso.cuerpo),
-    'el terminal filtró una persona'
+    !/identificado en este terminal|Demostración\./.test(aviso.cuerpo),
+    'el terminal dio a alguien por identificado'
   )
 })
 

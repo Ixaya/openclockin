@@ -190,7 +190,14 @@ export async function levantar() {
     const base = `http://127.0.0.1:${puertoNuxt}`
     const nuxt = spawn(process.execPath, ['.output/server/index.mjs'], {
       cwd: WEB,
-      env: { ...process.env, PORT: String(puertoNuxt), OPENCLOCKIN_API_PHP: api },
+      env: {
+        ...process.env,
+        PORT: String(puertoNuxt),
+        OPENCLOCKIN_API_PHP: api,
+        // La entrada rápida del demo abre la sesión con la cuenta pública del demo: en las
+        // pruebas es la misma contraseña que la del arnés, para no inventar credenciales.
+        OPENCLOCKIN_DEMO_PASSWORD: CLAVE
+      },
       stdio: 'ignore'
     })
     cerrar.push(() => nuxt.kill())
