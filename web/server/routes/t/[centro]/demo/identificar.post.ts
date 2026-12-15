@@ -39,9 +39,10 @@ export default defineEventHandler(async (event) => {
       return sendRedirect(event, `${volver}?error=api&api=${respuesta.estado}`, 303)
     }
 
-    // El API contesta a `/panel` cuando abrió sesión y a `/entrar?error=…` cuando no.
+    // El API contesta a `/panel` cuando abrió sesión y a `/entrar?error=…` cuando no. Cualquier
+    // otra cosa no es una sesión abierta: no se marca la pantalla como identificada.
     const destino = new URL(respuesta.ubicacion ?? '', 'http://api.invalid')
-    if (destino.pathname === '/entrar') {
+    if (destino.pathname !== '/panel') {
       return sendRedirect(event, `${volver}?error=demo-acceso`, 303)
     }
 

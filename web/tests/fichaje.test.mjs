@@ -426,6 +426,32 @@ test('el terminal del demo se recorre en dos toques, sin PIN, y la marca lleva s
   assert.ok(/Entrada rápida de demostración/.test(despues.cuerpo), 'el terminal no volvió a la lista')
 })
 
+test('la entrada del demo no abre sesión de una cuenta que no es de la lista', async () => {
+  const jar = tarro()
+  const pad = await html(`/t/${CENTRO.codigo}`, jar)
+  const csrf = campo(pad.cuerpo, '_csrf')
+
+  // Un código que no es de la lista corta no se reenvía al API.
+  const fuera = await form(
+    `/t/${CENTRO.codigo}/demo/identificar`,
+    { _csrf: csrf, trabajador: 'admin' },
+    jar
+  )
+  assert.ok(/error=demo-lista/.test(fuera.ubicacion), `se aceptó «admin»: ${fuera.ubicacion}`)
+
+  // Un código con la forma correcta pero sin cuenta detrás: lo rechaza el API y se dice.
+  const fantasma = await form(
+    `/t/${CENTRO.codigo}/demo/identificar`,
+    { _csrf: csrf, trabajador: 'EMP-006' },
+    jar
+  )
+  assert.ok(/error=demo-acceso/.test(fantasma.ubicacion), `el API no rechazó: ${fantasma.ubicacion}`)
+
+  const pantalla = await html(`/t/${CENTRO.codigo}?error=demo-acceso`, jar)
+  assert.ok(/El API no reconoció esa cuenta del demo/.test(pantalla.cuerpo), 'no se explica el fallo')
+  assert.ok(!/Demostración\./.test(pantalla.cuerpo), 'quedó identificado sin sesión')
+})
+
 test('el terminal no identifica a nadie mientras el API no sirva esa ruta', async () => {
   const jar = tarro()
   const pad = await html(`/t/${CENTRO.codigo}`, jar)

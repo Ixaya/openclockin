@@ -11,13 +11,13 @@ Cómo reproducirlo (PHP y `psql` en el `PATH`, PostgreSQL escuchando):
 cd web
 npm install && npm run build
 PGHOST=127.0.0.1 PGPORT=5432 PGUSER=tu_usuario \
-OPENCLOCKIN_PHP=$(command -v php) npm test      # 34 pruebas, 0 fallos
+OPENCLOCKIN_PHP=$(command -v php) npm test      # 35 pruebas, 0 fallos
 ```
 
 Cada ejecución de la suite crea una base desechable, la migra con `bin/migrate up`, siembra
 el primer administrador con `bin/seed-admin`, da de alta el centro y las personas **por las
 rutas `/admin/*` del propio API**, y sólo entonces arranca la interfaz contra ese API. Al
-terminar, borra la base. No hay dobles: las 34 pruebas hablan HTTP con lo mismo que se
+terminar, borra la base. No hay dobles: las 35 pruebas hablan HTTP con lo mismo que se
 instala.
 
 ## Criterio 0 · La interfaz ya no tiene estado propio
