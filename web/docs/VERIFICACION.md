@@ -11,13 +11,13 @@ Cómo reproducirlo (PHP y `psql` en el `PATH`, PostgreSQL escuchando):
 cd web
 npm install && npm run build
 PGHOST=127.0.0.1 PGPORT=5432 PGUSER=tu_usuario \
-OPENCLOCKIN_PHP=$(command -v php) npm test      # 31 pruebas, 0 fallos
+OPENCLOCKIN_PHP=$(command -v php) npm test      # 34 pruebas, 0 fallos
 ```
 
 Cada ejecución de la suite crea una base desechable, la migra con `bin/migrate up`, siembra
 el primer administrador con `bin/seed-admin`, da de alta el centro y las personas **por las
 rutas `/admin/*` del propio API**, y sólo entonces arranca la interfaz contra ese API. Al
-terminar, borra la base. No hay dobles: las 31 pruebas hablan HTTP con lo mismo que se
+terminar, borra la base. No hay dobles: las 34 pruebas hablan HTTP con lo mismo que se
 instala.
 
 ## Criterio 0 · La interfaz ya no tiene estado propio
@@ -42,9 +42,10 @@ propio) se borró entero: no quedó al lado.
 | Estado | 360 px | 1440 px |
 |---|---|---|
 | Turno en curso | `docs/capturas/turno-en-curso-360.png` | `docs/capturas/turno-en-curso-1440.png` |
-| Recién fichado (en cola de sellado) | `docs/capturas/recien-fichado-360.png` | `docs/capturas/recien-fichado-1440.png` |
+| Recién fichado (con sello de pruebas) | `docs/capturas/recien-fichado-360.png` | `docs/capturas/recien-fichado-1440.png` |
 
-De propina: `mis-marcas-360.png`, `terminal-pin-360.png` y `en-cola-de-sellado-360.png`.
+De propina: `mis-marcas-360.png`, `terminal-demo-360.png` (el kiosko con la lista del demo),
+`terminal-demo-identificada-360.png` y `sello-de-pruebas-360.png`.
 
 Capturadas con Chrome headless por CDP, `Emulation.setDeviceMetricsOverride` a 360×740 y
 1440×900 con densidad 1× (el PNG mide exactamente 360×740 y 1440×900). Sin desborde
@@ -82,7 +83,7 @@ WCAG 2.1 con sRGB linealizado.
 | `#556069` | `#f3eee5` | **5,57** | 4,5 | confirmación (nota sobre el tinte de atención) |
 | `#556069` | `#f5f3ee` | 5,80 | 4,5 | `/fichar` |
 | `#556069` | `#fdfcf9` | 6,27 | 4,5 | las cinco pantallas |
-| `#7a4a00` | `#f3eee5` | 6,47 | 4,5 | confirmación («En cola de sellado») |
+| `#7a4a00` | `#f3eee5` | 6,47 | 4,5 | confirmación («Sello de pruebas») y banda de demo |
 | `#7a4a00` | `#fdfcf9` | 7,29 | 4,5 | `/mis-marcas` |
 | `#2e4e6a` | `#f5f3ee` | 7,84 | 4,5 | `/fichar` («En curso») |
 | `#fdfcf9` | `#2e4e6a` | 8,48 | 3,0 | `/fichar` (botón de fichar) |
@@ -126,23 +127,27 @@ Y la prueba de que **no hace falta JavaScript**: el HTML servido lleva
 `<form method="post" action="/fichar">` con sus campos ocultos y el botón es un
 `<button type="submit">`; la suite falla si aparece cualquier `onclick`.
 
-## Criterio 4 · Sin sello, la confirmación dice «en cola de sellado»
+## Criterio 4 · Sin PSC, el sello es «de pruebas» y nunca «Sellada»
 
-El API devuelve hoy `sellado.activo = false` e `intentos = 0` en toda marca, porque no hay
-transporte al PSC. Captura: `docs/capturas/en-cola-de-sellado-360.png`.
+El API devuelve `sellado.activo = false` e `intentos = 0` en toda marca, porque no hay PSC
+contratado: cualquier token que exista viene del transporte de pruebas (la TSA local). La
+pantalla lo dice con el texto literal y no promete nada más. Capturas:
+`docs/capturas/sello-de-pruebas-360.png` y `docs/capturas/demo-kiosko-375-confirmacion.png`.
 
 ```
-sello: En cola de sellado
-detalle: La marca está guardada, pero todavía no hay constancia: se sellará cuando el PSC
-         responda. La hora registrada es la del servidor y no cambia.
+sello: Sello de pruebas: lo emitió el transporte de pruebas de OpenClockIn, no un prestador
+       de servicios de certificación acreditado. Acredita que este registro existía en ese
+       instante y no se alteró después; no es una constancia NOM-151.
 Intentos de sellado: 0.
 ¿aparece la palabra «Sellada»?: False
 ¿aparece «listo»?: False
 ```
 
-Aserciones de la prueba: contiene «En cola de sellado» y «todavía no hay constancia», **no**
-contiene `>Sellada<` y **no** contiene «listo» en ninguna forma. La palabra «Sellada» sólo
-se pinta con `estado = 'sellada'`, que sin PSC no ocurre nunca.
+Aserciones de la prueba: contiene el texto literal completo (las dos frases), **no** contiene
+`>Sellada<` y **no** contiene «listo» en ninguna forma. «Sellada» sólo se pinta con
+`estado = 'sellada'` **y** `sellado.activo = true` (token de un PSC contratado); es la regla
+que vive en `app/utils/sello.ts` y la usan la confirmación, el terminal y el recibo de
+`/mis-marcas`.
 
 ## Criterio 5 · El botón no dispara dos veces con doble clic
 
@@ -172,8 +177,9 @@ Prueba `ninguna pantalla dice una frase prohibida de §6.2`, sobre el HTML servi
 
 Las cadenas que sí se pintan son las propuestas por `compliance` (§3.2 de su auditoría): el
 subtítulo del botón («Hora del servidor · se guarda ya»), el pie («Sin un PSC contratado no
-se emite constancia de tiempo»), la nota de la confirmación y la metadescripción («Reloj
-checador con libro append-only y sellado de tiempo (RFC 3161) por un PSC acreditado»).
+se emite constancia de tiempo»), la nota de la confirmación, el texto literal del sello de
+pruebas y la metadescripción del demo («Demo pública de un reloj checador con sellos de
+prueba»).
 
 ## Criterio 7 · Cero datos de personas verosímiles
 
@@ -181,6 +187,69 @@ El HTML servido de las cuatro pantallas no contiene nombres plausibles ni correo
 propia), y las capturas se hicieron con las identidades de prueba que siembra el arnés:
 **`EMP-001 · Trabajadora de Prueba`** y `EMP-002 · Trabajador de Prueba`, en el centro
 `CDMX-01 · Sucursal Centro`. Ni «Ana Belén Ruiz» ni «Omar Cano» existen ya en el código.
+
+## Criterio 8 · El demo tiene cara de demo: aviso, sello de pruebas y kiosko de dos toques
+
+La banda de aviso vive en el layout (`app/app.vue`), **antes del `<main>` y en el HTML que
+sirve el servidor**, así que sale en las dos superficies y con JavaScript apagado:
+
+```
+Demo pública · datos sintéticos · se reinicia cada día · sellos de prueba: no es una
+constancia NOM-151 ni tiene validez legal.
+```
+
+Medido sobre la compilación servida con el API y PostgreSQL vivos:
+
+```
+pantalla        sello de pruebas  frases prohibidas  correos  http
+/                        1                0             0     200
+/entrar                  1                0             0     200
+/t/DEMO-01               1                0             0     200
+metadescripción: «Demo pública de un reloj checador con sellos de prueba»
+```
+
+El «sello de pruebas» del contador sale del pie de página, que lleva la frase con el nombre
+exacto; la etiqueta literal completa sale en la confirmación y en el recibo.
+
+**Aviso y etiqueta visibles sin desplazar** (`getBoundingClientRect().bottom <= innerHeight`):
+
+| Pantalla | 1440×900 | 375×667 |
+|---|---|---|
+| Banda de demo (portada) | bottom **47** | bottom **90** |
+| Banda de demo (terminal) | bottom **47** | bottom **90** |
+| Etiqueta del sello (terminal, confirmación) | bottom **638** | bottom **643** |
+| Etiqueta del sello (`/fichar`, confirmación) | bottom **591** | bottom **657** |
+
+**Sin desbordamiento horizontal a 375 px** (`document.documentElement.scrollWidth <= innerWidth`):
+`/` → 375 = 375 · `/fichar` → 375 = 375 · `/t/DEMO-01` → 375 = 375 · `/mis-marcas` → 375 = 375.
+A 1440 el ancho de documento es 1425 (la barra de desplazamiento), no desborda.
+
+**Kiosko de dos toques, sin PIN**: `/t/<centro>` pinta arriba la lista corta del demo
+(`EMP-001…EMP-006`, seis cuentas sintéticas). Toque 1 elige a la persona; toque 2 pulsa el
+botón principal. Medido a 375: el botón de fichar mide **96 px de alto** con el texto a
+**28,35 px** — lo más grande de la pantalla, por encima del título del centro (20 px) — y su
+parte de abajo queda en 659 ≤ 667. El terminal de producto (PIN o tarjeta) sigue ahí, plegado
+en un `<details>`: el demo no lo esconde, pero no deja que tape la entrada del demo.
+
+**De dónde sale la identidad.** Esta capa no fabrica identidad: `POST /t/<centro>/demo/identificar`
+pone el código elegido y la contraseña pública del demo en el `POST /entrar` **del API**, que
+es quien abre la sesión. La cookie `oci_demo_terminal` sólo marca «esta pestaña entró por la
+lista del demo» (sin `HttpOnly` para que el navegador pinte lo mismo que el servidor): no
+identifica a nadie por sí sola, y una sesión web sin esa marca sigue sin pasar por
+identificada en el terminal, como antes. `POST /t/<centro>/demo/fichar` es el `POST /fichar`
+del API con el `centro` del enlace, y `POST /t/<centro>/demo/salir` cierra la sesión del API
+y borra la marca (es lo que hace «Siguiente persona»).
+
+Variables del despliegue:
+
+| Variable | Por defecto | Qué hace |
+|---|---|---|
+| `OPENCLOCKIN_DEMO` | encendido | `0` apaga la entrada rápida del demo (las rutas contestan «está apagada»). |
+| `OPENCLOCKIN_DEMO_PASSWORD` | `demo-publica` | La misma que usa `bin/seed-demo` para las cuentas de prueba. |
+| `OPENCLOCKIN_DEMO_CENTRO` | `DEMO-01` | Centro al que enlaza la portada (en caliente: `NUXT_PUBLIC_DEMO_CENTRO`). |
+
+Cuando el API sirva `POST /t/<centro>/identificar` y `/fichar` de verdad (`t_b73fab0d`), las
+tres rutas `demo/*` se borran y el terminal vuelve a ser sólo PIN o tarjeta.
 
 ## Accesibilidad, además (medido)
 
@@ -202,6 +271,10 @@ propia), y las capturas se hicieron con las identidades de prueba que siembra el
   porque esta capa no conoce PINs ni personas. Con una sesión web abierta en el mismo
   navegador tampoco: el API devuelve `modo: "web"` y la pantalla no lo confunde con una
   identificación del aparato. Hay prueba en los dos sentidos.
+- **La entrada rápida del demo no es el terminal de producto**: abre la sesión de una cuenta
+  de prueba con su contraseña pública (la de `docs/DEMO.md`), no con un PIN ni con una
+  tarjeta, y la marca queda con `origen: web` porque es el `POST /fichar` del API el que la
+  escribe. Es una pantalla de demostración declarada en pantalla, no autenticación.
 - **No hay sello real**: no hay PSC contratado, así que no hay estado `sellada` que enseñar.
 - **Sólo se ha medido en Chromium** (el navegador del banco de pruebas). Firefox y Safari
   quedan sin verificar.
