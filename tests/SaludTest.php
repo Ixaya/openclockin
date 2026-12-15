@@ -43,7 +43,7 @@ final class SaludTest extends LedgerTestCase
 
         self::assertSame(503, $response->status);
         self::assertSame(
-            ['ok' => false, 'motivo' => 'migraciones', 'migraciones' => '0003'],
+            ['ok' => false, 'motivo' => 'migraciones', 'migraciones' => $this->penultimaVersion()],
             $this->bodyOf($response->body),
         );
     }
@@ -55,7 +55,7 @@ final class SaludTest extends LedgerTestCase
 
         self::assertSame(503, $response->status);
         self::assertSame(
-            ['ok' => false, 'motivo' => 'semilla', 'migraciones' => '0004', 'trabajadores' => 1],
+            ['ok' => false, 'motivo' => 'semilla', 'migraciones' => $this->ultimaVersion(), 'trabajadores' => 1],
             $this->bodyOf($response->body),
         );
     }
@@ -68,7 +68,7 @@ final class SaludTest extends LedgerTestCase
 
         self::assertSame(200, $response->status);
         self::assertSame(
-            ['ok' => true, 'migraciones' => '0004', 'trabajadores' => 1],
+            ['ok' => true, 'migraciones' => $this->ultimaVersion(), 'trabajadores' => 1],
             $this->bodyOf($response->body),
         );
         self::assertSame('no-store', $response->headers['Cache-Control'] ?? '');
@@ -98,6 +98,21 @@ final class SaludTest extends LedgerTestCase
     private function app(): App
     {
         return new App($this->database->pdo(), dirname(__DIR__) . '/db/migrations');
+    }
+
+    /** La última migración del árbol: lo que deja una base migrada, sin escribirlo a mano. */
+    private function ultimaVersion(): string
+    {
+        return TestDatabase::latestVersion(dirname(__DIR__) . '/db/migrations');
+    }
+
+    /** La que queda al revertir una: el esquema viejo sirviendo código nuevo. */
+    private function penultimaVersion(): string
+    {
+        $versiones = TestDatabase::versionsOnDisk(dirname(__DIR__) . '/db/migrations');
+        self::assertGreaterThanOrEqual(2, count($versiones), 'hacen falta dos migraciones para revertir una');
+
+        return $versiones[count($versiones) - 2];
     }
 
     /** El centro del demo, que es lo que `Salud` busca para dar la semilla por puesta. */

@@ -10,6 +10,7 @@ use OpenClockIn\Http\Response;
 use OpenClockIn\Ledger;
 use OpenClockIn\Session;
 use OpenClockIn\Staff;
+use OpenClockIn\Tests\Support\TestDatabase;
 
 /**
  * La capa HTTP de punta a punta, sin servidor web: se arma la petición, se llama a `App`
@@ -235,7 +236,10 @@ final class HttpAppTest extends LedgerTestCase
         /** @var array{ok: bool, migraciones: string, trabajadores: int} $data */
         $data = json_decode($response->body, true, 512, JSON_THROW_ON_ERROR);
         self::assertTrue($data['ok']);
-        self::assertSame('0004', $data['migraciones']);
+        self::assertSame(
+            TestDatabase::latestVersion(dirname(__DIR__) . '/db/migrations'),
+            $data['migraciones'],
+        );
         self::assertSame(1, $data['trabajadores']);
         self::assertSame('no-store', $response->headers['Cache-Control'] ?? '');
         self::assertArrayNotHasKey('Set-Cookie', $response->headers, 'la salud es pública y no abre sesión');

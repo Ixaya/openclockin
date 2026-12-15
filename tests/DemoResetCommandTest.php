@@ -7,6 +7,7 @@ namespace OpenClockIn\Tests;
 use OpenClockIn\Http\App;
 use OpenClockIn\Http\Request;
 use OpenClockIn\Session;
+use OpenClockIn\Tests\Support\TestDatabase;
 use OpenClockIn\Tests\Support\TimestampFixture;
 
 /**
@@ -33,12 +34,12 @@ final class DemoResetCommandTest extends LedgerTestCase
         self::assertStringContainsString('demo reiniciada', $result['output']);
 
         self::assertSame(
-            ['0001', '0002', '0003', '0004'],
+            TestDatabase::versionsOnDisk(dirname(__DIR__) . '/db/migrations'),
             array_column($this->database->migrator()->status(), 'version'),
             'el esquema queda completo tras el DROP',
         );
         self::assertSame(
-            ['0001' => true, '0002' => true, '0003' => true, '0004' => true],
+            array_fill_keys(TestDatabase::versionsOnDisk(dirname(__DIR__) . '/db/migrations'), true),
             array_column($this->database->migrator()->status(), 'applied', 'version'),
         );
         self::assertSame(0, $this->countRows("SELECT count(*) FROM worker WHERE code = 'INTRUSO'"), 'lo del día anterior se fue');
@@ -57,7 +58,10 @@ final class DemoResetCommandTest extends LedgerTestCase
         /** @var array{ok: bool, migraciones: string, trabajadores: int} $body */
         $body = json_decode($health->body, true, 512, JSON_THROW_ON_ERROR);
         self::assertTrue($body['ok']);
-        self::assertSame('0004', $body['migraciones']);
+        self::assertSame(
+            TestDatabase::latestVersion(dirname(__DIR__) . '/db/migrations'),
+            $body['migraciones'],
+        );
         self::assertSame(6, $body['trabajadores']);
 
         // 2) Un fichaje nuevo con la sesión de demostración, por la capa HTTP real.

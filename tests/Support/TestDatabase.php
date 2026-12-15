@@ -66,6 +66,38 @@ final class TestDatabase
         return new Migrator($this->pdo(), $this->migrationsDirectory);
     }
 
+    /**
+     * Las versiones de migración que hay en el árbol de trabajo, en orden.
+     *
+     * Vive aquí y no escrito a mano en cada prueba porque una versión escrita a mano caduca
+     * con la siguiente migración y convierte una prueba en un recordatorio de la fecha en que
+     * se escribió: la última versión del árbol es un dato, no una constante.
+     *
+     * @return list<string>
+     */
+    public static function versionsOnDisk(string $migrationsDirectory): array
+    {
+        $files = glob($migrationsDirectory . '/*.up.sql') ?: [];
+        sort($files, SORT_STRING);
+
+        $versions = [];
+        foreach ($files as $file) {
+            if (preg_match('/(\d{4})_[a-z0-9_]+\.up\.sql$/', $file, $matches) === 1) {
+                $versions[] = $matches[1];
+            }
+        }
+
+        return $versions;
+    }
+
+    /** La última migración del árbol: la que deja una base recién migrada. */
+    public static function latestVersion(string $migrationsDirectory): string
+    {
+        $versions = self::versionsOnDisk($migrationsDirectory);
+
+        return $versions === [] ? '' : (string) end($versions);
+    }
+
     /** Inserta un trabajador y un centro de trabajo listos para fichar. */
     public function seed(string $workerCode = 'EMP-001', string $siteCode = 'MTY-01'): self
     {
