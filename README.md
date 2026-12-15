@@ -68,7 +68,11 @@ re-stamping extensions.
 | `docs/SCOPE.md` | Scope of v1, with the norm cited by numeral (in Spanish; it is a decision document). |
 | `docs/EVIDENCE.md` | Evidence chain design: append-only ledger, deterministic canonicalization, how the hash is recomputed years later (in Spanish). |
 
-## Install and run
+## Development setup
+
+This is **development setup, not an installation**: it prepares the schema, runs the suite and verifies an
+existing ledger. There is still no HTTP entry point, no authentication and no reports, so it does not give
+you a product a team can clock in with. That is what v1 is for; see the status note above.
 
 Requirements: PHP 8.2 with `pdo_pgsql`, PostgreSQL 16 or newer, Composer.
 
