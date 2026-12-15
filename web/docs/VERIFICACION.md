@@ -354,6 +354,22 @@ hidrató) y el texto del documento servido sigue estando entero — 1 453 caract
 navegación entre las tres secciones. El formulario del periodo es un `GET` normal y los enlaces
 `NuxtLink` son `<a href>`: se puede pedir otro rango sin JavaScript.
 
+### El fichaje sin JavaScript, recorrido entero con el ratón
+
+Con el mismo `setScriptExecutionDisabled(true)` y clics de verdad (no `element.click()`):
+
+```
+/t/DEMO-01 con JS apagado    6 botones de la lista en el HTML servido
+clic en EMP-005              pantalla identificada, «Fichar entrada»
+clic en el botón principal   303 → /t/DEMO-01?marca=3f831ae3-…  ·  «Entrada registrada»
+                             hora del servidor 19:58:21  ·  «Sello de pruebas: …»
+/admin/turnos (JS apagado)   EMP-005 · En curso · Entrada 19:58 · Salida sin salida · En cola de sellado
+/admin (JS apagado)          EMP-005 · En turno · Última marca: 19:58 entrada (hoy)
+```
+
+El recorrido completo de `DEMO-EN-LINEA-V1.md` §2 se cierra sin ejecutar una línea de
+JavaScript, y la marca que se fichó así es la que el portal pinta después.
+
 ### Frases prohibidas y datos personales
 
 `grep -Ei 'cumple NOM-151|certificado NOM-151|valor legal|prueba plena|firma electrónica
