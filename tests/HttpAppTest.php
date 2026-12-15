@@ -186,6 +186,8 @@ final class HttpAppTest extends LedgerTestCase
 
         $own = $this->get('/marcas', $cookie);
         self::assertSame(200, $own->status);
+        // Salir se pinta en todas las páginas: si el token falta, el botón no funciona.
+        self::assertMatchesRegularExpression('/name="_csrf" value="[0-9a-f]{64}"/', $own->body);
     }
 
     public function testThePanelShowsOnlyTheMarksOfTheSignedInWorker(): void

@@ -87,7 +87,7 @@ final class Views
     }
 
     /** @param list<array{uid: string, worker_code: string, kind: string, occurred_at: string, origin: string, sealed: bool}> $punches */
-    public static function punches(Actor $actor, array $punches, string $workerCode, string $error = '', string $motivo = ''): string
+    public static function punches(Actor $actor, array $punches, string $workerCode, string $csrf, string $error = '', string $motivo = ''): string
     {
         $content = '<section><h1>Marcas</h1>' . self::aviso($error, $motivo);
 
@@ -102,7 +102,7 @@ final class Views
             . self::tablaMarcas($punches)
             . '</section>';
 
-        return self::layout('Marcas', $content, $actor, '');
+        return self::layout('Marcas', $content, $actor, $csrf);
     }
 
     /** @param list<array{code: string, full_name: string, active: bool, role: string|null, login: string|null, has_pin: bool}> $workers */

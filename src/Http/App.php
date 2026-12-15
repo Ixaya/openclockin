@@ -182,7 +182,14 @@ final class App
 
         $code = $request->query('worker_code') !== '' ? $request->query('worker_code') : (string) $actor->workerCode;
 
-        return Response::html(Views::punches($actor, $punches, $code, $request->query('error'), $request->query('motivo')));
+        return Response::html(Views::punches(
+            $actor,
+            $punches,
+            $code,
+            $session->csrfToken(),
+            $request->query('error'),
+            $request->query('motivo'),
+        ));
     }
 
     private function workers(Request $request, Session $session): Response
