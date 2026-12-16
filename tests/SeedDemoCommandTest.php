@@ -30,6 +30,9 @@ final class SeedDemoCommandTest extends TestCase
     private const DAYS = 30;
     private const PER_DAY = 4;
 
+    /** El día en curso: una persona en turno y dos con la jornada cerrada. */
+    private const HOY = 7;
+
     private TestDatabase $database;
 
     protected function setUp(): void
@@ -64,12 +67,11 @@ final class SeedDemoCommandTest extends TestCase
         );
 
         self::assertSame(
-            self::WORKERS * self::DAYS * self::PER_DAY,
+            self::WORKERS * self::DAYS * self::PER_DAY + self::HOY,
             $this->countRows("SELECT count(*) FROM punch WHERE site_id = (SELECT uid FROM site WHERE code = 'DEMO-01')"),
         );
 
-        // Cuatro marcas por día y persona, y del día anterior hacia atrás: el informe tiene
-        // contenido desde el primer segundo y el día en curso empieza vacío.
+        // Cuatro marcas por día y persona, del día anterior hacia atrás.
         self::assertSame(
             [self::DAYS, self::PER_DAY],
             array_map('intval', array_values((array) $this->row(
@@ -86,6 +88,63 @@ final class SeedDemoCommandTest extends TestCase
         $verified = $this->runVerifyChain();
         self::assertSame(0, $verified['exit'], 'la cadena de la semilla no verifica: ' . $verified['output']);
         self::assertStringContainsString('0 fallos', $verified['output']);
+    }
+
+    /**
+     * Criterio del demo: quien entre al panel tiene que ver algo. La semilla deja el día en
+     * curso con una persona en turno (entrada sin salida) y dos con la jornada cerrada, y
+     * todas las marcas de hoy dentro del día local del centro y en el pasado: una marca con
+     * hora del futuro no es una marca.
+     */
+    public function testTheSeedLeavesTheCurrentDayAlive(): void
+    {
+        self::assertSame(0, $this->runSeed()['exit']);
+
+        $hoy = "(SELECT (now() AT TIME ZONE 'America/Mexico_City')::date)";
+
+        self::assertSame(self::HOY, $this->countRows("SELECT count(*) FROM punch WHERE shift_date = {$hoy}"));
+        self::assertSame(
+            3,
+            $this->countRows(
+                "SELECT count(DISTINCT worker_id) FROM punch WHERE shift_date = {$hoy}",
+            ),
+            'tres personas con marcas de hoy: una en turno y dos con la jornada cerrada',
+        );
+
+        // «En turno» es lo que dice el producto: la última marca del día es una entrada.
+        self::assertSame(
+            1,
+            $this->countRows(
+                "SELECT count(*) FROM (
+                     SELECT DISTINCT ON (p.worker_id) p.kind
+                       FROM punch p
+                      WHERE p.shift_date = {$hoy} AND p.supersedes_uid IS NULL
+                      ORDER BY p.worker_id, p.occurred_at DESC, p.uid DESC
+                 ) AS ultima WHERE ultima.kind = 'in'",
+            ),
+            'una sola persona en turno',
+        );
+
+        self::assertSame(
+            0,
+            $this->countRows(
+                "SELECT count(*) FROM punch WHERE shift_date = {$hoy} AND occurred_at > now()",
+            ),
+            'ninguna marca de hoy puede estar en el futuro',
+        );
+
+        // Y el día de trabajo es el día local del instante de la marca, que es lo que exige
+        // el documento canónico (0002/0003): si no coincidiera, el INSERT habría fallado.
+        self::assertSame(
+            0,
+            $this->countRows(
+                "SELECT count(*) FROM punch
+                  WHERE shift_date <> (occurred_at AT TIME ZONE 'America/Mexico_City')::date",
+            ),
+        );
+
+        $verified = $this->runVerifyChain();
+        self::assertSame(0, $verified['exit'], 'el día en curso no verifica: ' . $verified['output']);
     }
 
     public function testTheDemoAccountsEnterWithTheDocumentedPassword(): void

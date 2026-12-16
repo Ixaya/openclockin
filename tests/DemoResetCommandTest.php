@@ -24,6 +24,12 @@ final class DemoResetCommandTest extends LedgerTestCase
 {
     private const PASSWORD = 'clave-de-prueba';
 
+    /**
+     * 6 personas × 30 días × 4 marcas, más el día en curso que deja la semilla con vida
+     * (1 persona en turno y 2 con la jornada cerrada).
+     */
+    private const MARCAS = 720 + 7;
+
     public function testTheResetLeavesAMigratedAndSeededDatabase(): void
     {
         // Basura de un día de demo: una marca y una persona que el público pudo crear.
@@ -45,7 +51,7 @@ final class DemoResetCommandTest extends LedgerTestCase
         );
         self::assertSame(0, $this->countRows("SELECT count(*) FROM worker WHERE code = 'INTRUSO'"), 'lo del día anterior se fue');
         self::assertSame(6, $this->countRows('SELECT count(*) FROM worker'));
-        self::assertSame(720, $this->countRows('SELECT count(*) FROM punch'));
+        self::assertSame(self::MARCAS, $this->countRows('SELECT count(*) FROM punch'));
         self::assertSame(1, $this->countRows("SELECT count(*) FROM site WHERE code = 'DEMO-01'"));
     }
 
@@ -101,7 +107,7 @@ final class DemoResetCommandTest extends LedgerTestCase
 
         self::assertSame(0, $second['exit'], 'segundo reinicio: ' . $second['output']);
         self::assertSame(6, $this->countRows('SELECT count(*) FROM worker'));
-        self::assertSame(720, $this->countRows('SELECT count(*) FROM punch'));
+        self::assertSame(self::MARCAS, $this->countRows('SELECT count(*) FROM punch'));
     }
 
     /**
@@ -177,7 +183,7 @@ final class DemoResetCommandTest extends LedgerTestCase
 
         self::assertSame(1, $result['exit']);
         self::assertStringContainsString('me niego a resetear', $result['output']);
-        self::assertSame(720, $this->countRows('SELECT count(*) FROM punch'), 'la base quedó intacta');
+        self::assertSame(self::MARCAS, $this->countRows('SELECT count(*) FROM punch'), 'la base quedó intacta');
         self::assertSame(6, $this->countRows('SELECT count(*) FROM worker'));
     }
 
