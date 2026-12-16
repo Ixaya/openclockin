@@ -31,6 +31,12 @@ export const PERSONAS = [
   { codigo: 'EMP-001', nombre: 'Trabajadora de Prueba', pin: '1234', clave: CLAVE },
   { codigo: 'EMP-002', nombre: 'Trabajador de Prueba', pin: '2468', clave: CLAVE }
 ]
+/**
+ * La cuenta de administración del arnés tiene el mismo código que la que siembra el demo
+ * (`bin/seed-demo` la crea sin persona enlazada): así la pantalla de entrada del demo, que
+ * escribe esas credenciales, se puede recorrer de verdad contra esta instalación.
+ */
+export const ADMIN = { codigo: 'admin-demo', nombre: 'Administración de Prueba', clave: CLAVE }
 export const CENTRO = { codigo: 'CDMX-01', nombre: 'Sucursal Centro', zona: 'America/Mexico_City' }
 
 function ejecutar(orden, argumentos, opciones) {
@@ -109,7 +115,7 @@ export async function levantar() {
 
   try {
     ejecutar(PHP, ['bin/migrate', 'up'], { cwd: RAIZ, env: entorno })
-    ejecutar(PHP, ['bin/seed-admin', '--code=admin', '--name=Administración de Prueba'], {
+    ejecutar(PHP, ['bin/seed-admin', `--code=${ADMIN.codigo}`, `--name=${ADMIN.nombre}`], {
       cwd: RAIZ,
       env: { ...entorno, OPENCLOCKIN_ADMIN_PASSWORD: CLAVE }
     })
@@ -153,7 +159,7 @@ export async function levantar() {
 
     const entrada = await formulario('/entrar', {
       _csrf: await csrfDe('/entrar'),
-      codigo: 'admin',
+      codigo: ADMIN.codigo,
       contrasena: CLAVE
     })
     if (!entrada.ubicacion.includes('/panel')) {
@@ -214,13 +220,9 @@ export async function levantar() {
         ...process.env,
         PORT: String(puertoNuxt),
         OPENCLOCKIN_API_PHP: api,
-        // La entrada rápida del demo abre la sesión con la cuenta pública del demo: en las
-        // pruebas es la misma contraseña que la del arnés, para no inventar credenciales.
-        OPENCLOCKIN_DEMO_PASSWORD: CLAVE,
-        // El portal administrativo entra con la cuenta de administración del arnés (`admin`),
-        // igual que el demo entra con la suya (`admin-demo`): la identidad la da el API.
-        OPENCLOCKIN_ADMIN_CODIGO: 'admin',
-        OPENCLOCKIN_ADMIN_PASSWORD: CLAVE
+        // La contraseña pública del demo: la lee la pantalla de entrada para escribir las
+        // cuentas de demostración, la misma con la que se siembra en el arnés.
+        OPENCLOCKIN_DEMO_PASSWORD: CLAVE
       },
       stdio: 'ignore'
     })

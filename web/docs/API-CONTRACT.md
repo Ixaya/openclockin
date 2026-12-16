@@ -183,11 +183,16 @@ interface InformeApi {
 // GET /admin/informe.csv?desde&hasta  →  el CSV del API, tal cual (UTF-8 con BOM, «;», coma)
 ```
 
-**La identidad es del servidor, no del navegador.** El portal del demo es público por decisión
-del dueño (`DEMO-EN-LINEA-V1.md` §1), así que la interfaz entra en el API con la cuenta de
-demostración (`admin-demo`, `server/utils/admin-demo.ts`) y guarda en memoria del proceso la
-cookie que el API emitió. No hay usuario inventado por Nuxt: si esa cuenta no existe, las
-pantallas dicen que no hay identidad de administrador en esa instalación.
+**La identidad es del navegador, no del servidor.** El panel y el portal del empleado exigen
+sesión: `/admin…` la pide con rol de supervisor o administración y `/mis-marcas` pide la sesión
+de esa persona. La interfaz **reenvía la cookie de quien mira** y es el API quien decide
+(`401` sin sesión, `403` si el rol no alcanza); no hay ninguna cuenta de servicio en esta capa.
+La puerta de página está en `server/middleware/puerta.ts`: sin sesión, `303` a
+`/entrar?destino=<pantalla>`; con un rol que no lee el portal, `403`.
+
+Las cuentas del demo (una de administración y una de trabajador, con su contraseña) se
+escriben en `/entrar` para entrar en un clic: `GET /api/demo` las sirve desde
+`server/utils/demo-cuentas.ts`, y entrar sigue siendo `POST /entrar` con la cookie del API.
 
 **Lo que la interfaz no hace con estas rutas:** ni sumar horas, ni decidir el día, ni completar
 los días sin marca, ni traducir `en_cola` a «Sellada». `enCurso`, `hhmm` y `estado` del sello

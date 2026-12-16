@@ -14,7 +14,8 @@ import { diaLargo } from '~/utils/formato'
 import { selloMostrado, TEXTO_SELLO_DE_PRUEBAS } from '~/utils/sello'
 
 const { data: resultado } = await useAsyncData<ResultadoPortal>('admin-portal-turnos', () =>
-  $fetch<ResultadoPortal>('/api/admin/portal', { ignoreResponseError: true })
+  // La cookie de quien mira viaja al API: aquí no hay ninguna cuenta de servicio.
+  useRequestFetch()<ResultadoPortal>('/api/admin/portal', { ignoreResponseError: true })
 )
 
 const portal = computed<PortalApi | null>(() =>

@@ -7,7 +7,7 @@ declare(strict_types=1);
  * php bin/seed-demo [--workers=6] [--days=30] [--site=DEMO-01] [--quiet]
  *
  * Siembra sintética del demo público: un centro, personas de prueba, 30 días de marcas
- * anteriores y las cuentas con las que se entra sin registro.
+ * anteriores, el día en curso con vida y las cuentas con las que se entra sin registro.
  *
  * Tres reglas que no se negocian:
  *
@@ -219,6 +219,83 @@ try {
         }
     }
 
+    // ------------------------------------------------- el día en curso, con vida
+    // El panel administrativo enseña el día de hoy: si la semilla terminara ayer, quien
+    // entrara al demo vería «marcas de hoy 0» y un panel vacío. Se deja una persona en turno
+    // (entrada sin salida) y dos con la jornada cerrada.
+    //
+    // Las horas son relativas al reloj de PostgreSQL —nunca al de este proceso— y cada
+    // instante se recorta dentro del día local del centro: el reinicio corre a las 04:00 del
+    // centro, y sin el recorte las marcas «de hace cuatro horas» caerían en el día anterior
+    // y el panel seguiría vacío. El día de trabajo (`shift_date`) se deriva del mismo
+    // instante en la zona del centro, que es lo que exige el documento canónico.
+    $plan = [];
+    if (isset($codes[0])) {
+        // En turno: entrada sin salida.
+        $plan[] = [$codes[0], 'in', 120];
+    }
+    if (isset($codes[1])) {
+        $plan[] = [$codes[1], 'in', 360];
+        $plan[] = [$codes[1], 'meal_start', 240];
+        $plan[] = [$codes[1], 'meal_end', 180];
+        $plan[] = [$codes[1], 'out', 90];
+    }
+    if (isset($codes[2])) {
+        $plan[] = [$codes[2], 'in', 300];
+        $plan[] = [$codes[2], 'out', 60];
+    }
+
+    $filas = [];
+    $parametros = [':zona_a' => DEMO_ZONA, ':zona_b' => DEMO_ZONA];
+    $orden = 1;
+    foreach ($plan as [$code, $tipo, $atras]) {
+        // `orden` da el minuto de recorte: así una jornada recortada por el reinicio sigue
+        // teniendo su entrada antes que su salida en vez de dos marcas en el mismo instante.
+        $filas[] = sprintf("(:w%d, :t%d, interval '%d minutes', %d)", $orden, $orden, $atras, $orden);
+        $parametros[':w' . $orden] = $code;
+        $parametros[':t' . $orden] = $tipo;
+        $orden++;
+    }
+
+    $escritoHoy = 0;
+    $saltadoHoy = 0;
+
+    if ($filas !== []) {
+        $hoy = $pdo->prepare(
+            'WITH hoy AS (
+                 SELECT (((now() AT TIME ZONE :zona_a)::date)::timestamp AT TIME ZONE :zona_a) AS inicio
+             ),
+             plan(worker, tipo, atras, orden) AS (VALUES ' . implode(",\n                ", $filas) . ')
+             SELECT x.worker, x.tipo,
+                    to_char(x.instante AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS instante,
+                    to_char((x.instante AT TIME ZONE :zona_b)::date, \'YYYY-MM-DD\') AS dia
+               FROM (SELECT p.worker, p.tipo,
+                            GREATEST(now() - p.atras, h.inicio + (p.orden || \' minutes\')::interval) AS instante
+                       FROM plan p CROSS JOIN hoy h) AS x
+              ORDER BY x.worker, x.instante'
+        );
+        $hoy->execute($parametros);
+
+        foreach ($hoy->fetchAll() as $row) {
+            $existe->execute([':worker' => $row['worker'], ':dia' => $row['dia'], ':tipo' => $row['tipo']]);
+            if ($existe->fetchColumn() !== false) {
+                $saltadoHoy++;
+                continue;
+            }
+
+            $ledger->appendPunch(new PunchRecord(
+                Uuid::v4(),
+                (string) $row['worker'],
+                $siteCode,
+                (string) $row['dia'],
+                (string) $row['tipo'],
+                Instant::fromCanonical((string) $row['instante']),
+                'web',
+            ));
+            $escritoHoy++;
+        }
+    }
+
     if ($quiet) {
         fwrite(STDOUT, sprintf(
             "demo sembrada: centro %s (%s) · %d personas (%d nuevas) · %d marcas nuevas · %d ya estaban\n",
@@ -229,6 +306,11 @@ try {
             $written,
             $skipped,
         ));
+        fwrite(STDOUT, sprintf(
+            "día en curso: %d marcas nuevas · %d ya estaban\n",
+            $escritoHoy,
+            $saltadoHoy,
+        ));
     } else {
         fwrite(STDOUT, sprintf(
             "centro %s · %d personas · %d marcas nuevas · %d ya estaban · cuentas con la clave del demo\n",
@@ -236,6 +318,11 @@ try {
             count($codes),
             $written,
             $skipped,
+        ));
+        fwrite(STDOUT, sprintf(
+            "día en curso: %d marcas nuevas · %d ya estaban (1 persona en turno, 2 con la jornada cerrada)\n",
+            $escritoHoy,
+            $saltadoHoy,
         ));
     }
 } catch (Throwable $e) {

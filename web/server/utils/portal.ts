@@ -4,10 +4,15 @@
  * Igual que `contrato.ts`, este fichero es **tipos y comprobación mínima de forma**: no
  * calcula horas, no rellena días y no inventa un estado. Lo que el API no mande, no se pinta.
  *
+ * La sesión que viaja en cada petición es **la de quien está mirando**, no una cuenta de
+ * servicio: esta capa reenvía la cookie del navegador y el API decide con ella (401 sin
+ * sesión, 403 si el rol no puede leer el portal). Aquí no hay ninguna identidad propia, y
+ * por eso el panel no se puede abrir sin entrar.
+ *
  * La forma está declarada en `docs/HTTP-API.md` (rutas `/api/admin/portal` y `/api/informe`).
  */
-import { ApiPhpError } from './api-php'
-import { pedirComoAdmin } from './admin-demo'
+import type { H3Event } from 'h3'
+import { ApiPhpError, pedirPhp } from './api-php'
 import type { EstadoSello, ProblemaApi } from './contrato'
 
 /** Una marca del día, con el estado de su sello tal como está en la base. */
@@ -127,14 +132,14 @@ function cola(parametros: Record<string, string | undefined>): string {
 }
 
 /**
- * Una petición JSON con la sesión de administración del demo. Si el API no contesta lo que
- * dice el contrato, se devuelve el problema con su código: nunca un panel vacío que se lea
- * como «no hay nadie fichado».
+ * Una petición JSON con la sesión de quien está mirando. Si el API no contesta lo que dice el
+ * contrato, se devuelve el problema con su código: nunca un panel vacío que se lea como «no
+ * hay nadie fichado». Un `401`/`403` del API viaja tal cual hasta quien pidió la pantalla.
  */
-async function pedirJson(ruta: string): Promise<{ cuerpo: unknown } | { error: ProblemaApi }> {
+async function pedirJson(event: H3Event, ruta: string): Promise<{ cuerpo: unknown } | { error: ProblemaApi }> {
   let respuesta
   try {
-    respuesta = await pedirComoAdmin(ruta)
+    respuesta = await pedirPhp(event, ruta)
   } catch (causa) {
     const fallo = causa as ApiPhpError
     return { error: { codigo: fallo.estado, mensaje: fallo.message } }
@@ -161,8 +166,8 @@ async function pedirJson(ruta: string): Promise<{ cuerpo: unknown } | { error: P
 }
 
 /** `GET /api/admin/portal`: trabajadores, estado del día y marcas con su sello. */
-export async function leerPortal(consulta: ConsultaPortal = {}): Promise<ResultadoPortal> {
-  const resultado = await pedirJson(`/api/admin/portal${cola({ dia: consulta.dia, centro: consulta.centro })}`)
+export async function leerPortal(event: H3Event, consulta: ConsultaPortal = {}): Promise<ResultadoPortal> {
+  const resultado = await pedirJson(event, `/api/admin/portal${cola({ dia: consulta.dia, centro: consulta.centro })}`)
   if ('error' in resultado) return resultado
 
   const portal = resultado.cuerpo as Partial<PortalApi>
@@ -174,8 +179,8 @@ export async function leerPortal(consulta: ConsultaPortal = {}): Promise<Resulta
 }
 
 /** `GET /api/informe`: horas e incidencias por trabajador y periodo. */
-export async function leerInforme(consulta: ConsultaInforme = {}): Promise<ResultadoInforme> {
-  const resultado = await pedirJson(`/api/informe${cola({ ...consulta })}`)
+export async function leerInforme(event: H3Event, consulta: ConsultaInforme = {}): Promise<ResultadoInforme> {
+  const resultado = await pedirJson(event, `/api/informe${cola({ ...consulta })}`)
   if ('error' in resultado) return resultado
 
   const informe = resultado.cuerpo as Partial<InformeApi>

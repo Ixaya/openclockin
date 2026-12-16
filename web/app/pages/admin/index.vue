@@ -14,7 +14,10 @@ import type { PortalApi, ResultadoPortal } from '~~/server/utils/portal'
 import { diaCorto, diaLargo } from '~/utils/formato'
 
 const { data: resultado } = await useAsyncData<ResultadoPortal>('admin-portal-hoy', () =>
-  $fetch<ResultadoPortal>('/api/admin/portal', { ignoreResponseError: true })
+  // `useRequestFetch` reenvía la cookie de quien mira: la sesión es suya y el API decide
+  // con ella (401 sin sesión, 403 si el rol no lee el portal). Sin esa cookie, el panel
+  // tendría que entrar con una cuenta propia, que es justo lo que no se hace.
+  useRequestFetch()<ResultadoPortal>('/api/admin/portal', { ignoreResponseError: true })
 )
 
 const portal = computed<PortalApi | null>(() =>
