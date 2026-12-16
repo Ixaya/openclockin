@@ -2,13 +2,12 @@
  * La descarga del informe en CSV.
  *
  * El CSV —con su formato declarado: UTF-8 con BOM, separador `;`, coma decimal y sus
- * cabeceras en español— lo compone el API. Aquí sólo se reenvía el fichero con la sesión de
- * administración del demo, para que el enlace de la pantalla no tenga que apuntar a la
- * dirección interna del API (que el navegador no puede alcanzar).
+ * cabeceras en español— lo compone el API. Aquí sólo se reenvía el fichero **con la sesión de
+ * quien descarga**: el API comprueba el rol y contesta `401`/`403` si no le toca, igual que
+ * en el resto del panel. Esta capa no tiene identidad propia ni recodifica los bytes.
  */
 import { getQuery, setResponseHeader, setResponseStatus, type H3Event } from 'h3'
-import { ApiPhpError } from '../../utils/api-php'
-import { pedirComoAdmin } from '../../utils/admin-demo'
+import { ApiPhpError, pedirPhpCrudo } from '../../utils/api-php'
 
 export default defineEventHandler(async (event: H3Event) => {
   const q = getQuery(event)
@@ -22,7 +21,7 @@ export default defineEventHandler(async (event: H3Event) => {
   setResponseHeader(event, 'cache-control', 'no-store')
 
   try {
-    const respuesta = await pedirComoAdmin(`/informe.csv${cola}`, 'text/csv')
+    const respuesta = await pedirPhpCrudo(event, `/informe.csv${cola}`)
 
     if (respuesta.estado !== 200) {
       setResponseStatus(event, respuesta.estado >= 400 ? respuesta.estado : 502)

@@ -100,6 +100,48 @@ export async function pedirPhp(event: H3Event, ruta: string, opciones: OpcionesP
   }
 }
 
+/**
+ * Una petición al API que devuelve los **bytes** de la respuesta, sin decodificar.
+ *
+ * Es lo que necesita la descarga del CSV: `Response.text()` se come el BOM y una hoja de
+ * cálculo en español deja de reconocer el UTF-8. La sesión que viaja es la del navegador,
+ * igual que en `pedirPhp`: aquí no hay ninguna identidad de servicio.
+ */
+export async function pedirPhpCrudo(event: H3Event, ruta: string): Promise<RespuestaCruda> {
+  const cabeceras: Record<string, string> = { accept: 'text/csv' }
+
+  const cookie = getHeader(event, 'cookie')
+  if (cookie) cabeceras.cookie = cookie
+
+  let respuesta: Response
+  try {
+    respuesta = await fetch(`${base()}${ruta}`, {
+      headers: cabeceras,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(ESPERA_MS)
+    })
+  } catch (causa) {
+    throw new ApiPhpError(0, `no se pudo hablar con el API: ${(causa as Error).message}`)
+  }
+
+  setResponseHeader(event, 'cache-control', 'no-store')
+
+  return {
+    estado: respuesta.status,
+    bytes: new Uint8Array(await respuesta.arrayBuffer()),
+    tipo: respuesta.headers.get('content-type') ?? '',
+    disposicion: respuesta.headers.get('content-disposition')
+  }
+}
+
+export interface RespuestaCruda {
+  estado: number
+  /** Los bytes tal cual, con el BOM incluido si el API lo puso. */
+  bytes: Uint8Array
+  tipo: string
+  disposicion: string | null
+}
+
 /** ¿Es una redirección de las que el navegador tiene que seguir? */
 export function esRedireccion(estado: number): boolean {
   return estado >= 300 && estado < 400

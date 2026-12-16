@@ -10,7 +10,7 @@ export default defineEventHandler(async (event: H3Event) => {
   const texto = (valor: unknown): string | undefined =>
     typeof valor === 'string' && valor !== '' ? valor : undefined
 
-  const resultado = await leerInforme({
+  const resultado = await leerInforme(event, {
     desde: texto(q.desde),
     hasta: texto(q.hasta),
     periodo: texto(q.periodo),

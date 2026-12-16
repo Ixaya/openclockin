@@ -23,7 +23,8 @@ const periodo = computed(() => texto(ruta.query.periodo))
 const { data: resultado } = await useAsyncData<ResultadoInforme>(
   `admin-informe:${desde.value}:${hasta.value}:${periodo.value}`,
   () =>
-    $fetch<ResultadoInforme>('/api/admin/informe', {
+    // La cookie de quien mira viaja al API; el alcance por rol lo decide él.
+    useRequestFetch()<ResultadoInforme>('/api/admin/informe', {
       query: {
         desde: desde.value || undefined,
         hasta: hasta.value || undefined,

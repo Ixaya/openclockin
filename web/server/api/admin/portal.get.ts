@@ -10,7 +10,7 @@ import { leerPortal } from '../../utils/portal'
 export default defineEventHandler(async (event: H3Event) => {
   const q = getQuery(event)
 
-  const resultado = await leerPortal({
+  const resultado = await leerPortal(event, {
     dia: typeof q.dia === 'string' ? q.dia : undefined,
     centro: typeof q.centro === 'string' ? q.centro : undefined
   })

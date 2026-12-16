@@ -259,8 +259,10 @@ real y su PostgreSQL**, con la semilla del demo (`bin/seed-demo`: centro `DEMO-0
 personas `EMP-001…EMP-006`, 30 días de marcas) y un fichaje real de hoy.
 
 El dato no lo pone la interfaz: las pantallas piden `/api/admin/portal` y `/api/admin/informe`,
-que reenvían al API con la sesión de la cuenta de demostración (`admin-demo`) y devuelven lo
-que él contesta. `docs/HTTP-API.md` («Portal administrativo») declara esa forma.
+que reenvían al API **con la cookie de quien mira** y devuelven lo que él contesta. La sesión y
+el rol los decide el API (`401`/`403`); sin sesión, `/admin` y sus pantallas contestan `303` a
+`/entrar?destino=…` y no se pinta la lista. `docs/HTTP-API.md` («Portal administrativo»)
+declara esa forma.
 
 ### Capturas
 

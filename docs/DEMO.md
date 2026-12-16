@@ -31,6 +31,14 @@ Son públicas a propósito: el demo se recorre sin registro.
 La contraseña se puede cambiar sin tocar código con `OPENCLOCKIN_DEMO_PASSWORD`; el valor
 queda documentado aquí porque es público.
 
+**Y se ve en pantalla**: `GET /entrar` escribe las dos cuentas —la de administración y una de
+trabajador— con su contraseña, en un bloque que dice «cuentas de demostración», y cada una es
+un botón que entra en un clic. No es un atajo de autenticación: se pasa por `POST /entrar`,
+el API verifica la contraseña y emite su cookie, y **cada superficie comprueba sesión y rol**.
+La clave que se escribe en la pantalla es la del entorno (`OPENCLOCKIN_DEMO_PASSWORD`), leída
+en cada petición por `GET /api/demo`; si cambia en el despliegue, la pantalla lo dice al día
+siguiente.
+
 ## `bin/seed-demo`
 
 ```sh
@@ -40,9 +48,17 @@ php bin/seed-demo --workers=20 --days=30 --quiet    # volumen de referencia: 2.4
 
 Qué deja: 1 centro (`DEMO-01`, `Centro Sintético DEMO-01`, zona `America/Mexico_City`),
 6 personas (`EMP-001…EMP-006`, «Trabajadora de Prueba 01…06»), sus cuentas, la cuenta
-`admin-demo`, y 30 días de marcas anteriores con 4 por día y persona (`in` 09:00,
-`meal_start` 13:00, `meal_end` 14:00, `out` 18:00, hora local del centro). El día en curso
-empieza vacío para que el recorrido de dos minutos se vea entero.
+`admin-demo`, 30 días de marcas anteriores con 4 por día y persona (`in` 09:00,
+`meal_start` 13:00, `meal_end` 14:00, `out` 18:00, hora local del centro) y **el día en curso
+con vida**: `EMP-001` con la entrada y sin salida (en turno), y `EMP-002` y `EMP-003` con la
+jornada cerrada. Un día en curso vacío dejaba el panel del demo en «marcas de hoy 0» en cuanto
+alguien entraba.
+
+- Las marcas de hoy son **relativas al reloj de PostgreSQL**, con el instante recortado dentro
+  del día local del centro: el reinicio corre a las 04:00 del centro, así que sin el recorte
+  una marca «de hace cuatro horas» caería en el día anterior y el panel seguiría vacío. El
+  `shift_date` se deriva del mismo instante en la zona del centro, como exige el documento
+  canónico.
 
 - **Escribe por la API del producto** (`Ledger::appendPunch()`): el documento canónico y el
   hash los pone el producto. Un `INSERT` a mano no pasaría los triggers de la `0002` y
