@@ -62,6 +62,11 @@ function etiquetaIncidencia(tipo: string): string {
   return informe.value?.incidencias_etiqueta[tipo] ?? tipo
 }
 
+// Sin petición de `/admin/informe` no hay middleware que corte: el `401` del API se traduce
+// aquí al mismo destino que la carga dura.
+const { aEntrar, sinSesionALaPuerta } = usePuertaPanel()
+await sinSesionALaPuerta(problema.value)
+
 useHead({ title: 'Informe de horas · OpenClockIn' })
 </script>
 
@@ -209,6 +214,9 @@ useHead({ title: 'Informe de horas · OpenClockIn' })
         titulo="No se pudo leer el informe de horas"
         que-falta="no se ha podido saber cuántas horas hay en el periodo"
       />
+      <p v-if="problema" class="mt-4">
+        <NuxtLink :to="aEntrar">Entrar con una cuenta</NuxtLink>
+      </p>
     </div>
   </main>
 </template>
