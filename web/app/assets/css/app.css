@@ -153,6 +153,17 @@ select {
   text-decoration: underline;
 }
 
+/* El rótulo del sistema: la cabecera dice en cuál de los tres está quien mira. Es texto, no
+   un menú: no se pulsa. Va en las tres superficies menos la portada, que es la que elige. */
+.sistema {
+  margin: 0;
+  color: var(--ix-color-link);
+  font-size: var(--ix-text-sm);
+  font-weight: var(--ix-weight-bold);
+  letter-spacing: var(--ix-tracking-label);
+  text-transform: uppercase;
+}
+
 .pantalla {
   width: 100%;
   max-width: 72rem;
@@ -554,6 +565,84 @@ a.boton-secundario {
   margin: 0 auto;
 }
 
+/* ------------------------------------------------- entrada de los tres sistemas */
+
+/* La portada no vende el producto: reparte a la gente entre el kiosko del centro, el portal
+   del empleado y el panel. Cada bloque es un enlace entero (nombre, para qué sirve y su
+   botón) para que se pueda tocar de una vez en un teléfono, y para que a 375×667 quepan los
+   tres y el aviso de demo sin desplazar. Sin tokens nuevos: tarjeta y botón de la casa. */
+.portada {
+  max-width: 64rem;
+}
+
+.entradas {
+  display: grid;
+  gap: var(--ix-space-3);
+  margin-bottom: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entrada {
+  display: grid;
+  gap: var(--ix-space-1);
+  min-height: var(--ix-tap-target);
+  padding: var(--ix-space-3);
+  border: 1px solid var(--ix-color-rule-strong);
+  background: var(--ix-color-bg);
+  color: var(--ix-color-text);
+  text-decoration: none;
+}
+
+.entrada:hover {
+  background: var(--ix-color-surface-sunken);
+}
+
+.entrada__nombre {
+  font-size: var(--ix-text-xl);
+  font-weight: var(--ix-weight-bold);
+  letter-spacing: var(--ix-tracking-tight);
+  line-height: var(--ix-leading-tight);
+}
+
+.entrada__para {
+  color: var(--ix-color-text-muted);
+  font-size: var(--ix-text-sm);
+  line-height: var(--ix-leading-normal);
+}
+
+/* Parece el botón secundario y es parte del enlace: el bloque entero ya es pulsable, así que
+   no hay dos objetivos que se pisen. La flecha es texto, no un icono. */
+.entrada__boton {
+  margin-top: var(--ix-space-1);
+  color: var(--ix-color-link);
+  font-size: var(--ix-text-md);
+  font-weight: var(--ix-weight-medium);
+}
+
+.entrada__boton::after {
+  content: ' →';
+}
+
+@media (min-width: 60rem) {
+  .entradas {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--ix-space-4);
+  }
+
+  .entrada {
+    padding: var(--ix-space-4);
+  }
+
+  .entrada__nombre {
+    font-size: var(--ix-text-2xl);
+  }
+
+  .entrada__para {
+    font-size: var(--ix-text-md);
+  }
+}
+
 /* ------------------------------------------------------------------- marcas */
 
 .periodo {
@@ -641,6 +730,65 @@ a.boton-secundario {
 .terminal {
   max-width: 34rem;
   margin: 0 auto;
+}
+
+/* El kiosko ocupa la pantalla entera: no hay cabecera ni pie del sitio a su alrededor, sólo
+   el aviso de demo encima. Un solo objetivo (identificarse y fichar) y tipografía de pared,
+   sin tocar la escala del resto del producto. */
+.pantalla--kiosko {
+  display: flex;
+  min-height: 100vh;
+  max-width: none;
+  flex-direction: column;
+  padding-top: var(--ix-space-3);
+}
+
+.kiosko__barra {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ix-space-3);
+  max-width: 64rem;
+  margin: 0 auto;
+  width: 100%;
+}
+
+/* Salida discreta: no es una acción del aparato, es la puerta de quien lo instala. */
+.kiosko__salir {
+  display: inline-flex;
+  min-height: var(--ix-tap-target);
+  align-items: center;
+  color: var(--ix-color-text-muted);
+  font-size: var(--ix-text-sm);
+  text-decoration: none;
+  border-bottom: var(--ix-border-hairline) solid var(--ix-color-rule);
+}
+
+.kiosko__salir:hover {
+  color: var(--ix-color-link);
+}
+
+.pantalla--kiosko .terminal {
+  margin-block: auto;
+}
+
+/* En la pared se lee a dos metros: el nombre del centro y el botón suben de escala, el resto
+   no. Sólo a partir de 60rem, donde hay pantalla para ello. */
+@media (min-width: 60rem) {
+  .pantalla--kiosko .terminal {
+    max-width: 42rem;
+  }
+
+  .pantalla--kiosko .terminal__titulo {
+    font-size: var(--ix-text-display);
+    letter-spacing: var(--ix-tracking-display);
+  }
+
+  /* Seis personas en dos columnas: en una pantalla de pared la lista cabe sin desplazar y
+     los botones siguen siendo de un palmo. */
+  .pantalla--kiosko .demo-entrada__lista {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .terminal__titulo {

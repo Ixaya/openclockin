@@ -5,8 +5,14 @@
  * puede reenviar al navegador la cookie del API; en el navegador se pide a `/api/estado`,
  * que hace la misma petición. Nunca se fabrica un estado: si el API falla, la pantalla
  * recibe el problema y lo enseña.
+ *
+ * Las dos ramas devuelven **la misma forma** (`{ estado }` o `{ error }`). La ruta
+ * `/api/estado` contesta el estado tal cual, sin envolverlo, así que aquí se envuelve: las
+ * pantallas leen `'estado' in resultado` y, con una forma distinta en el navegador, el
+ * formulario llegaba con el `_csrf` vacío en cuanto se navegaba por un enlace — el portal y
+ * el fichaje sólo funcionaban recargando la página entera.
  */
-import type { ResultadoEstado } from '~~/server/utils/contrato'
+import type { EstadoApi, ProblemaApi, ResultadoEstado } from '~~/server/utils/contrato'
 import type { ConsultaEstado } from '~~/server/utils/estado'
 
 export function useEstadoPhp(clave: string, consulta: ConsultaEstado = {}) {
@@ -18,7 +24,7 @@ export function useEstadoPhp(clave: string, consulta: ConsultaEstado = {}) {
       )
     }
 
-    return $fetch<ResultadoEstado>('/api/estado', {
+    return $fetch<EstadoApi | { error: ProblemaApi }>('/api/estado', {
       query: {
         centro: consulta.centro,
         marca: consulta.marca,
@@ -26,6 +32,14 @@ export function useEstadoPhp(clave: string, consulta: ConsultaEstado = {}) {
       },
       ignoreResponseError: true
     })
+      .then((cuerpo): ResultadoEstado =>
+        'error' in cuerpo ? { error: cuerpo.error } : { estado: cuerpo }
+      )
+      .catch(
+        (causa: Error): ResultadoEstado => ({
+          error: { codigo: 0, mensaje: `no se pudo leer el estado del fichaje: ${causa.message}` }
+        })
+      )
   })
 }
 

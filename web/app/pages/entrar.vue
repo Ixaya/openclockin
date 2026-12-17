@@ -22,6 +22,25 @@ const codigoApi = typeof ruta.query.api === 'string' ? ruta.query.api : ''
 /** A dónde volver después de entrar. Lo valida el servidor al enviar el formulario. */
 const destino = typeof ruta.query.destino === 'string' ? ruta.query.destino : ''
 
+/**
+ * A dónde lleva cada cuenta de demostración: la de administración, al panel; la de la
+ * persona, a su portal. Cada superficie es un sistema distinto y quien entra por una cuenta
+ * de prueba tiene que caer en el suyo: sin esto las dos caían en el fichaje y la de
+ * administración rebotaba a `/entrar?motivo=sesion` diciendo que la sesión se había
+ * terminado cuando se acababa de abrir.
+ *
+ * Si la puerta trajo un destino (`/entrar?destino=/admin/turnos`), se respeta **cuando esa
+ * cuenta puede abrirlo**: entrar desde una pantalla y aterrizar en otra es justo lo que la
+ * puerta evita.
+ */
+const destinoDeCuenta = (cuenta: CuentaDemo) => {
+  const administra = cuenta.rol === 'administración'
+  const suyo = administra ? '/admin' : '/mis-marcas'
+  if (!destino) return suyo
+  const puedeAbrirlo = administra ? destino.startsWith('/admin') : ['/mis-marcas', '/fichar'].includes(destino)
+  return puedeAbrirlo ? destino : suyo
+}
+
 const { data: resultado } = await useEstadoPhp('entrar')
 const estado = computed<EstadoApi | null>(() =>
   resultado.value && 'estado' in resultado.value ? resultado.value.estado : null
@@ -136,7 +155,7 @@ useHead({ title: 'Entrar · OpenClockIn' })
           <input type="hidden" name="_csrf" :value="estado?.formulario?.csrf ?? ''" />
           <input type="hidden" name="codigo" :value="cuenta.codigo" />
           <input type="hidden" name="contrasena" :value="demo.clave" />
-          <input v-if="destino" type="hidden" name="destino" :value="destino" />
+          <input type="hidden" name="destino" :value="destinoDeCuenta(cuenta)" />
           <button type="submit" class="boton-secundario boton-secundario--ancho">
             <span class="boton-secundario__texto">
               Entrar como {{ cuenta.rol }} · <code class="mono">{{ cuenta.codigo }}</code>

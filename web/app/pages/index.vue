@@ -1,52 +1,69 @@
 <script setup lang="ts">
 /**
- * Portada del demo público.
+ * Portada del demo: la entrada de los tres sistemas, no una página de producto.
  *
- * Existe por dos razones concretas: la URL que se comparte tiene que contestar 200 a quien
- * llegue sin sesión, y el recorrido de dos minutos tiene que empezar en algún sitio. No pide
- * credenciales ni consulta el API: si el API está caído, esta página sigue diciendo qué es
- * esto y a dónde ir.
+ * Quien llega tiene que saber en un renglón qué es cada superficie y cuál le toca, sin
+ * jerga: el kiosko es el aparato de la pared del centro, el portal del empleado es donde
+ * cada persona ve sus propias marcas y el panel es de quien administra el centro. La
+ * navegación del sitio no lleva a ningún sitio nuevo: se elige aquí.
  *
- * El enlace del terminal sale de `OPENCLOCKIN_DEMO_CENTRO` (por defecto `DEMO-01`): el código
- * del centro es del despliegue, no de la interfaz. Aquí no hay contraseñas escritas.
+ * No pide credenciales ni consulta el API: si el API está caído, esta página sigue diciendo
+ * qué hay y a dónde ir. Los tres enlaces son `GET` y funcionan sin JavaScript; el código del
+ * centro del demo lo pone el despliegue (`OPENCLOCKIN_DEMO_CENTRO`), no esta página.
  */
 const centroDemo = useRuntimeConfig().public.demoCentro as string
+
+const sistemas = computed(() => [
+  {
+    id: 'kiosko',
+    nombre: 'Kiosko del centro',
+    para: 'El aparato que está en la pared del centro: se identifica con PIN o tarjeta y ficha.',
+    boton: 'Abrir el kiosko',
+    ruta: `/t/${centroDemo}`
+  },
+  {
+    id: 'portal',
+    nombre: 'Portal del empleado',
+    para: 'Cada persona entra con su cuenta y ve sólo sus propias marcas del periodo.',
+    boton: 'Entrar al portal',
+    ruta: '/entrar'
+  },
+  {
+    id: 'panel',
+    nombre: 'Panel administrativo',
+    para: 'Quién está fichado hoy, los turnos del día y el informe de horas del periodo.',
+    boton: 'Abrir el panel',
+    ruta: '/admin'
+  }
+])
 
 useHead({ title: 'Demo pública · OpenClockIn' })
 </script>
 
 <template>
   <main id="principal" tabindex="-1" class="pantalla">
-    <div class="pagina-corta">
-      <p class="rotulo">Demo pública</p>
-      <h1 class="mt-1">OpenClockIn</h1>
-      <p class="mt-3">
-        Un reloj checador con libro append-only: cada marca se guarda con su huella y su sello de
-        tiempo. En este demo los sellos son de pruebas y los datos se reinician cada día.
+    <div class="portada">
+      <p class="rotulo">Demo pública · tres sistemas</p>
+      <h1 class="mt-1">Por dónde entrar</h1>
+
+      <ul class="entradas mt-3">
+        <li v-for="sistema in sistemas" :key="sistema.id">
+          <NuxtLink :to="sistema.ruta" class="entrada">
+            <span class="entrada__nombre">{{ sistema.nombre }}</span>
+            <span class="entrada__para">{{ sistema.para }}</span>
+            <span class="entrada__boton">{{ sistema.boton }}</span>
+          </NuxtLink>
+        </li>
+      </ul>
+
+      <p class="nota mt-3">
+        Los tres funcionan sin JavaScript y sin registro: las cuentas del demo se escriben en la
+        pantalla de entrada. El panel pide sesión de administración; el portal, la de la persona.
       </p>
 
-      <NuxtLink :to="`/t/${centroDemo}`" class="boton-fichar mt-5">
-        <span class="boton-fichar__texto">Abrir el terminal</span>
-        <span class="boton-fichar__sub">
-          Elige una de las seis personas de prueba y ficha en dos toques, sin PIN.
-        </span>
-      </NuxtLink>
-
-      <p class="nota mt-5">
+      <p class="nota mt-2">
         Las marcas que veas dicen «Sello de pruebas»: no las emite un prestador de servicios de
         certificación acreditado, así que no son una constancia NOM-151.
-      </p>
-
-      <p class="nota mt-3">
-        La otra superficie es la web: <NuxtLink to="/entrar">entrar con una cuenta de prueba</NuxtLink>.
-        Las cuentas (<code class="mono">EMP-001</code>…<code class="mono">EMP-006</code>) y su
-        contraseña pública están en <code class="mono">docs/DEMO.md</code> del repositorio.
-      </p>
-
-      <p class="nota mt-3">
-        Y la de quien administra:
-        <NuxtLink to="/admin">panel administrativo</NuxtLink> — quién está fichado hoy, los turnos
-        del día y las horas por persona y periodo.
       </p>
     </div>
   </main>
