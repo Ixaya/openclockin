@@ -183,6 +183,57 @@ test('la entrada escribe las cuentas de demostración y entra en un clic', async
   assert.equal(panel.estado, 200, 'con la cuenta de administración el panel se abre')
 })
 
+test('cada cuenta de demostración entra en su propio sistema, no en el fichaje', async () => {
+  // La de administración abre el panel y la de la persona su portal: si las dos cayeran en el
+  // fichaje, la de administración rebotaría a `/entrar?motivo=sesion` y diría que la sesión
+  // se terminó justo después de abrirla.
+  for (const { codigo, destino } of [
+    { codigo: ADMIN.codigo, destino: '/admin' },
+    { codigo: PERSONAS[0].codigo, destino: '/mis-marcas' }
+  ]) {
+    const jar = tarro()
+    const pagina = await pedir('/entrar', jar)
+    const suyo = pagina.cuerpo
+      .split('<form')
+      .slice(1)
+      .find((formulario) => formulario.includes(`name="codigo" value="${codigo}"`))
+    assert.ok(suyo, `la pantalla de entrada no ofrece la cuenta ${codigo}`)
+    assert.ok(
+      suyo.includes(`name="destino" value="${destino}"`),
+      `el formulario de ${codigo} no lleva a ${destino}`
+    )
+
+    const acceso = await pedir('/entrar', jar, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        _csrf: campo(suyo, '_csrf'),
+        codigo: campo(suyo, 'codigo'),
+        contrasena: campo(suyo, 'contrasena'),
+        destino: campo(suyo, 'destino')
+      }).toString()
+    })
+
+    assert.equal(acceso.estado, 303)
+    assert.equal(acceso.ubicacion, destino, `${codigo} aterrizó en ${acceso.ubicacion}`)
+
+    const pantalla = await pedir(destino, jar)
+    assert.equal(pantalla.estado, 200, `${destino} no se abrió con ${codigo}`)
+  }
+
+  // La puerta manda con destino: la cuenta de administración vuelve a la pantalla pedida y la
+  // de la persona no aterriza en el panel, que sería un 403 con una sesión recién abierta.
+  const conDestino = await pedir('/entrar?destino=/admin/turnos', tarro())
+  const formularios = conDestino.cuerpo.split('<form').slice(1)
+  const deAdmin = formularios.find((f) => f.includes(`name="codigo" value="${ADMIN.codigo}"`))
+  const dePersona = formularios.find((f) => f.includes(`name="codigo" value="${PERSONAS[0].codigo}"`))
+  assert.ok(deAdmin.includes('name="destino" value="/admin/turnos"'), 'la puerta no se respeta')
+  assert.ok(
+    dePersona.includes('name="destino" value="/mis-marcas"'),
+    'la cuenta de la persona aterrizaría fuera de su sistema'
+  )
+})
+
 /* ------------------------------------------------------------------- las pantallas */
 
 test('el panel enseña a los trabajadores de la base, y a nadie inventado', async () => {
@@ -193,6 +244,13 @@ test('el panel enseña a los trabajadores de la base, y a nadie inventado', asyn
 
   assert.equal(estado, 200)
   assert.match(cuerpo, /Panel administrativo/)
+  // El panel dice cuál de los tres sistemas es, en su cabecera: no se confunde con el kiosko.
+  assert.match(
+    cuerpo,
+    /class="sistema"[^>]*>[\s\S]{0,80}Administración/,
+    'el panel no se anuncia como Administración'
+  )
+  assert.doesNotMatch(cuerpo, /class="sistema"[^>]*>[\s\S]{0,80}Kiosko/, 'el panel se anuncia como kiosko')
   for (const persona of PERSONAS) {
     assert.ok(cuerpo.includes(persona.nombre), `falta ${persona.nombre}`)
     assert.ok(cuerpo.includes(persona.codigo), `falta el código ${persona.codigo}`)

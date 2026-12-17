@@ -93,14 +93,24 @@ const tituloConfirmacion = computed(() => {
   return `${etiqueta.charAt(0).toUpperCase()}${etiqueta.slice(1)} registrada`
 })
 
-useHead({ title: 'Terminal · OpenClockIn' })
+useHead({ title: 'Kiosko · OpenClockIn' })
 </script>
 
 <template>
-  <main v-if="estado" id="principal" tabindex="-1" class="pantalla">
+  <main v-if="estado" id="principal" tabindex="-1" class="pantalla pantalla--kiosko">
+    <div class="kiosko__barra">
+      <p class="sistema">Kiosko</p>
+      <!-- Salida discreta: la pone la pantalla, no el aparato; en el centro no se pulsa nunca. -->
+      <NuxtLink to="/" class="kiosko__salir" rel="nofollow">Salir del kiosko</NuxtLink>
+    </div>
+
     <div class="terminal">
-      <p class="rotulo">Terminal del centro</p>
       <h1 class="terminal__titulo mt-1">{{ estado.centro?.nombre ?? 'Centro de trabajo' }}</h1>
+
+      <p class="nota mt-2">
+        Las marcas de este aparato salen con «Sello de pruebas»: no las emite un prestador de
+        servicios de certificación acreditado, así que no son una constancia NOM-151.
+      </p>
 
       <p v-if="!centroConocido" class="aviso" role="alert">
         <strong>Atención.</strong> El servidor no reconoce ningún centro con el código

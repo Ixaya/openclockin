@@ -281,6 +281,11 @@ test('el estado que pinta la pantalla es el del API: once claves, sin caché y c
   assert.equal(cuerpo.trabajador.id, EMP_2)
   assert.equal(cuerpo.modo, 'web')
   assert.equal(cuerpo.sellado.activo, false, 'el API dice que sella sin PSC')
+  // La navegación de cliente envuelve esta respuesta en `{ estado }` (app/composables/useEstado.ts):
+  // si la ruta se pusiera a envolverla, el `_csrf` de las pantallas volvería a llegar vacío al
+  // navegar por un enlace, que es el defecto que dejaba el portal inutilizable sin recargar.
+  assert.ok(!('estado' in cuerpo), '/api/estado no debe envolver el estado')
+  assert.ok(cuerpo.formulario.csrf.length >= 32, 'el estado no trae `_csrf` para el formulario')
 })
 
 test('ninguna pantalla dice una frase prohibida de §6.2', async () => {
@@ -504,3 +509,78 @@ test('cerrar sesión la cierra de verdad: después no se puede fichar', async ()
   const despues = await html('/fichar', jar)
   assert.equal(despues.estado, 302, 'la sesión seguía abierta después de salir')
 })
+
+/* ------------------------------------------------- los tres sistemas y el kiosko */
+
+test('la portada es la entrada de los tres sistemas, con nombre, para qué sirven y su enlace', async () => {
+  const portada = await html('/', tarro())
+  assert.equal(portada.estado, 200, 'la portada no contestó sin sesión')
+
+  // Los tres bloques, cada uno con su nombre visible y su enlace real.
+  const bloques = [
+    { nombre: 'Kiosko del centro', ruta: '/t/DEMO-01' },
+    { nombre: 'Portal del empleado', ruta: '/entrar' },
+    { nombre: 'Panel administrativo', ruta: '/admin' }
+  ]
+  for (const bloque of bloques) {
+    assert.ok(portada.cuerpo.includes(bloque.nombre), `la portada no nombra «${bloque.nombre}»`)
+    assert.ok(
+      portada.cuerpo.includes(`href="${bloque.ruta}"`),
+      `la portada no enlaza a ${bloque.ruta}`
+    )
+  }
+
+  // La navegación plana ya no está: los tres sistemas se eligen aquí, no en la cabecera.
+  assert.ok(!/class="barra__nav"/.test(portada.cuerpo), 'la portada conserva la navegación plana')
+  for (const enlace of ['>Fichar</a>', '>Mis marcas</a>', '>Panel</a>', '>Entrar</a>']) {
+    assert.ok(!portada.cuerpo.includes(enlace), `la portada conserva el enlace ${enlace}`)
+  }
+
+  // Sin JavaScript: son enlaces GET, y el aviso de demo sigue siendo lo primero.
+  assert.ok(!/onclick=/.test(portada.cuerpo), 'la portada depende de JavaScript')
+  assert.ok(
+    portada.cuerpo.indexOf('banda-demo') < portada.cuerpo.indexOf('<main'),
+    'el aviso de demo no va antes del contenido'
+  )
+})
+
+test('el kiosko no es una página del sitio: sin cabecera, sin pie y sin enlaces al panel', async () => {
+  const kiosko = await html(`/t/${CENTRO.codigo}`, tarro())
+  assert.equal(kiosko.estado, 200)
+
+  // Dice cuál es y ofrece la salida discreta, que es lo único que tiene de menú.
+  assert.ok(/class="sistema">Kiosko</.test(kiosko.cuerpo), 'el kiosko no se identifica como kiosko')
+  assert.ok(kiosko.cuerpo.includes('Salir del kiosko'), 'el kiosko no tiene salida')
+  assert.ok(kiosko.cuerpo.includes('href="/"'), 'la salida no vuelve a la portada')
+
+  // En un aparato de pared no existen «Panel» ni «Mis marcas», ni la cabecera ni el pie.
+  for (const texto of ['Mis marcas', 'Panel']) {
+    assert.equal(
+      (kiosko.cuerpo.match(new RegExp(texto, 'g')) ?? []).length,
+      0,
+      `el kiosko sirve el texto «${texto}», que en la pared no existe`
+    )
+  }
+  assert.ok(!/class="barra__fila"/.test(kiosko.cuerpo), 'el kiosko conserva la cabecera del sitio')
+  assert.ok(!/class="pie"/.test(kiosko.cuerpo), 'el kiosko conserva el pie del sitio')
+
+  // El formulario de identificación sigue servido: sin JavaScript se ficha igual.
+  assert.ok(/<form[^>]+method="post"/.test(kiosko.cuerpo), 'el kiosko no sirve formulario POST')
+  assert.ok(/name="trabajador"/.test(kiosko.cuerpo), 'el kiosko no sirve la lista del demo')
+})
+
+test('cada superficie dice cuál es en su cabecera', async () => {
+  const jar = tarro()
+  await entrar(jar, EMP_2)
+
+  const portal = await html('/fichar', jar)
+  assert.match(portal.cuerpo, /class="sistema"[^>]*>[\s\S]{0,80}Portal del empleado/, 'el fichaje no se anuncia como portal del empleado')
+
+  const misMarcas = await html('/mis-marcas', jar)
+  assert.match(
+    misMarcas.cuerpo,
+    /class="sistema"[^>]*>[\s\S]{0,80}Portal del empleado/,
+    '/mis-marcas no se anuncia como portal del empleado'
+  )
+})
+
