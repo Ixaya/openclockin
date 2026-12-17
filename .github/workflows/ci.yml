@@ -1,0 +1,196 @@
+name: ci
+
+# ixaya2 orchestrates; it does not compile. Every gate of this project runs
+# here, never on an agent's host (8 GB, 20 bots: one Next build took it down).
+# The evidence for a change is the URL of a green run of this workflow.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Disposable fixture cluster, recreated per job. The suite creates and drops
+  # its own databases, so this user is the image's superuser. No secrets.
+  PGHOST: 127.0.0.1
+  PGPORT: '5432'
+  PGUSER: manager
+  PGPASSWORD: manager
+  PGDATABASE: postgres
+  # Nothing here is a credential. A suite that needed one would be marked
+  # `if: env.CI_SECRETS` and skipped with a visible ::notice::.
+  CI_SECRETS: ''
+
+jobs:
+  syntax:
+    name: syntax + manifest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: php 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer:v2
+
+      - name: composer validate
+        run: composer validate --no-check-publish --no-interaction
+
+      - name: php -l over every php file
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          while IFS= read -r -d '' file; do
+            php -l "$file" > /dev/null || failed=1
+          done < <(find . -name '*.php' -not -path './vendor/*' -print0)
+          exit "$failed"
+
+  static:
+    name: phpstan + cs-fixer (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # composer.json asks for ^8.2; 8.3 and 8.4 are the versions this has to
+        # keep working on.
+        php: ['8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: php ${{ matrix.php }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, intl, pdo_pgsql, pgsql
+          coverage: none
+          tools: composer:v2
+
+      - name: composer cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache
+          key: composer-${{ runner.os }}-${{ matrix.php }}-${{ hashFiles('composer.json') }}
+          restore-keys: |
+            composer-${{ runner.os }}-${{ matrix.php }}-
+
+      - name: composer install
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      # The tools are gated on their presence, not assumed: this project ships
+      # neither phpstan nor php-cs-fixer yet, and a green job that runs nothing
+      # has to say so out loud rather than look like a passing analysis.
+      - name: phpstan
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -x vendor/bin/phpstan ]]; then
+            echo "::notice::openclockin ships no phpstan in require-dev; nothing to analyse"
+            exit 0
+          fi
+          if [[ ! -f phpstan.neon && ! -f phpstan.neon.dist ]]; then
+            echo "::notice::openclockin ships no phpstan.neon; nothing to analyse"
+            exit 0
+          fi
+          vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+
+      - name: php-cs-fixer (dry run, must be clean)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -x vendor/bin/php-cs-fixer ]]; then
+            echo "::notice::openclockin ships no php-cs-fixer in require-dev; no style gate to run"
+            exit 0
+          fi
+          if [[ -f .php-cs-fixer.php ]]; then
+            vendor/bin/php-cs-fixer fix --config=.php-cs-fixer.php --dry-run --diff
+          else
+            vendor/bin/php-cs-fixer fix --dry-run --diff
+          fi
+
+  suite:
+    name: phpunit (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.3', '8.4']
+
+    # The suite is an integration suite against real PostgreSQL: every case
+    # creates, migrates and drops its own database (tests/Support/TestDatabase).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: manager
+          POSTGRES_PASSWORD: manager
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U manager -d postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: php ${{ matrix.php }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, intl, pdo_pgsql, pgsql
+          coverage: none
+          tools: composer:v2
+
+      - name: composer cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache
+          key: composer-suite-${{ runner.os }}-${{ matrix.php }}-${{ hashFiles('composer.json') }}
+          restore-keys: |
+            composer-suite-${{ runner.os }}-${{ matrix.php }}-
+
+      # The service healthcheck holds the steps, but an open port is not a
+      # database that answers: prove a connection before the suite boots.
+      - name: wait for postgres
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            if php -r '$c = @pg_connect("host=127.0.0.1 port=5432 dbname=postgres user=manager password=manager"); exit($c ? 0 : 1);'; then
+              echo "postgres answered after ${attempt} attempt(s)"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "postgres did not accept a connection in 60s" >&2
+          exit 1
+
+      - name: composer install
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: openssl (the DER vectors are checked against the real binary)
+        run: openssl version
+
+      - name: phpunit
+        run: vendor/bin/phpunit -c phpunit.xml.dist --colors=never
+
+      # The gate for a suite that would need a credential. No suite here needs
+      # one, so CI_SECRETS stays empty and this step says so in the log.
+      - name: suites that need secrets
+        if: env.CI_SECRETS != ''
+        run: echo "::error::CI_SECRETS is set but no secret-gated suite is wired in this workflow"
+
+      - name: no secret-gated suite (visible skip)
+        if: env.CI_SECRETS == ''
+        run: echo "::notice::no suite in this repository needs a secret; the CI_SECRETS gate is empty and nothing is skipped behind it"
