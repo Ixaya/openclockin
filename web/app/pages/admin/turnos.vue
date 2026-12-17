@@ -49,6 +49,11 @@ function textoSello(marca: TrabajadorPortal['marcas'][number]): string {
   return como === 'pruebas' ? 'Sello de pruebas' : 'En cola de sellado'
 }
 
+// Sin petición de `/admin` no hay middleware que corte: el `401` del API se traduce aquí al
+// mismo destino que la carga dura.
+const { aEntrar, sinSesionALaPuerta } = usePuertaPanel()
+await sinSesionALaPuerta(problema.value)
+
 useHead({ title: 'Turnos del día · OpenClockIn' })
 </script>
 
@@ -163,5 +168,8 @@ useHead({ title: 'Turnos del día · OpenClockIn' })
       titulo="No se pudieron leer los turnos del día"
       que-falta="no se ha podido saber qué turnos hay hoy"
     />
+    <p v-if="problema" class="mt-4">
+      <NuxtLink :to="aEntrar">Entrar con una cuenta</NuxtLink>
+    </p>
   </main>
 </template>

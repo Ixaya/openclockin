@@ -31,6 +31,11 @@ const zona = computed(() => portal.value?.servidor.zona ?? 'America/Mexico_City'
 /** El día y la hora del servidor, no los del dispositivo de quien mira. */
 const hoy = computed(() => (portal.value ? diaLargo(portal.value.servidor.ahoraUtc, zona.value) : ''))
 
+// Navegando con el navegador no hay petición de `/admin`, así que el middleware de la puerta
+// no corta: el `401` del API se traduce aquí al mismo destino que la carga dura.
+const { aEntrar, sinSesionALaPuerta } = usePuertaPanel()
+await sinSesionALaPuerta(problema.value)
+
 useHead({ title: 'Panel administrativo · OpenClockIn' })
 </script>
 
@@ -123,5 +128,8 @@ useHead({ title: 'Panel administrativo · OpenClockIn' })
       titulo="No se pudo leer el panel administrativo"
       que-falta="no se ha podido saber quién está fichado hoy"
     />
+    <p v-if="problema" class="mt-4">
+      <NuxtLink :to="aEntrar">Entrar con una cuenta</NuxtLink>
+    </p>
   </main>
 </template>

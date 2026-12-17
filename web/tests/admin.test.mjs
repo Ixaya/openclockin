@@ -14,7 +14,8 @@
  */
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { ADMIN, CENTRO, CLAVE, PERSONAS, levantar, tarro } from './support/entorno.mjs'
+import { spawn } from 'node:child_process'
+import { ADMIN, CENTRO, CLAVE, PERSONAS, WEB, esperarPuerto, levantar, tarro } from './support/entorno.mjs'
 
 let entorno
 
@@ -375,5 +376,37 @@ test('el portal no se sirve con JavaScript: todo lo que se lee está en el HTML'
     assert.equal(estado, 200, `${ruta} no contestó 200`)
     assert.ok(cuerpo.includes(PERSONAS[0].nombre), `${ruta} no trae los nombres en el HTML servido`)
     assert.doesNotMatch(cuerpo, PROHIBIDAS, `${ruta} dice algo que el demo no puede decir`)
+  }
+})
+
+/* -------------------------------------- la pantalla de error no es un callejón sin salida */
+
+test('si el API no contesta, el panel no se queda sin puerta: trae el enlace a /entrar', async () => {
+  // La puerta del servidor sólo corta con un `401`. Cuando el API no está no hay sesión que
+  // abrir, así que la pantalla se queda diciendo el problema — y tiene que ofrecer la entrada:
+  // quien mira el demo no tiene a quién «avisar». Se levanta la misma interfaz apuntando a un
+  // puerto muerto: no es un doble del API, es el API que no está.
+  const puerto = 3200 + (process.pid % 40)
+  const interfaz = spawn(process.execPath, ['.output/server/index.mjs'], {
+    cwd: WEB,
+    env: { ...process.env, PORT: String(puerto), OPENCLOCKIN_API_PHP: 'http://127.0.0.1:9' },
+    stdio: 'ignore'
+  })
+
+  try {
+    const base = `http://127.0.0.1:${puerto}`
+    await esperarPuerto(`${base}/entrar`)
+
+    for (const ruta of ['/admin', '/admin/turnos', '/admin/informe']) {
+      const respuesta = await fetch(`${base}${ruta}`, { redirect: 'manual' })
+      const cuerpo = await respuesta.text()
+      assert.equal(respuesta.status, 200, `${ruta} contestó ${respuesta.status} con el API caído`)
+      assert.ok(
+        cuerpo.includes(`href="/entrar?destino=${ruta}"`),
+        `${ruta} no ofrece la puerta cuando el API no contesta`
+      )
+    }
+  } finally {
+    interfaz.kill()
   }
 })
