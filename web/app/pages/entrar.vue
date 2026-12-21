@@ -10,7 +10,8 @@
  *    entre en un clic sin abrir el repositorio. Se entra igual que cualquier otra cuenta: el
  *    rol y la sesión son de verdad, y lo que se ve depende de la cuenta.
  *  · **El destino**: si la puerta mandó aquí desde `/admin` o `/mis-marcas`, después de
- *    entrar se vuelve a esa pantalla y no al fichaje.
+ *    entrar se vuelve a esa pantalla; si no, cada cuenta cae en la suya y la de la persona
+ *    cae en su fichaje, que es donde se ve «cómo vas».
  */
 import type { EstadoApi, ProblemaApi } from '~~/server/utils/contrato'
 import type { CuentaDemo } from '~~/server/utils/demo-cuentas'
@@ -24,20 +25,18 @@ const destino = typeof ruta.query.destino === 'string' ? ruta.query.destino : ''
 
 /**
  * A dónde lleva cada cuenta de demostración: la de administración, al panel; la de la
- * persona, a su portal. Cada superficie es un sistema distinto y quien entra por una cuenta
- * de prueba tiene que caer en el suyo: sin esto las dos caían en el fichaje y la de
- * administración rebotaba a `/entrar?motivo=sesion` diciendo que la sesión se había
- * terminado cuando se acababa de abrir.
+ * persona, a **su fichaje**. Quien entra a trabajar ve primero «cómo vas» —turno abierto,
+ * desde cuándo y cuánto suma hoy— y su historial queda detrás de su enlace, no al revés.
  *
- * Si la puerta trajo un destino (`/entrar?destino=/admin/turnos`), se respeta **cuando esa
+ * Si la puerta trajo un destino (`/entrar?destino=/mis-marcas`), se respeta **cuando esa
  * cuenta puede abrirlo**: entrar desde una pantalla y aterrizar en otra es justo lo que la
  * puerta evita.
  */
 const destinoDeCuenta = (cuenta: CuentaDemo) => {
   const administra = cuenta.rol === 'administración'
-  const suyo = administra ? '/admin' : '/mis-marcas'
+  const suyo = administra ? '/admin' : '/fichar'
   if (!destino) return suyo
-  const puedeAbrirlo = administra ? destino.startsWith('/admin') : ['/mis-marcas', '/fichar'].includes(destino)
+  const puedeAbrirlo = administra ? destino.startsWith('/admin') : ['/fichar', '/mis-marcas'].includes(destino)
   return puedeAbrirlo ? destino : suyo
 }
 
