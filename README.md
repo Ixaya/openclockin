@@ -3,11 +3,15 @@
 Free, open-source time clock for teams working under Mexican law. Every clock-in can be sealed with a
 **NOM-151-SCFI-2016** conservation receipt, so a shift can still be proven months later.
 
-> **Status: v1 in progress — the sealing core, the ledger and the clock-in web piece are merged.**
-> In `main` today: the RFC 3161 client (`TimeStampReq` builder, `TimeStampResp` and `TSTInfo` parsers,
-> tested against DER vectors produced by OpenSSL), the append-only punch ledger with its deterministic
-> canonicalization and chain verifier, and the clock-in web piece. Not yet: the sealing queue, reports and
-> the PSC integration. **Nothing here is installable as an end-user product yet.**
+> **Status: v1 lives on the `v1` branch — no version tag and no declared support until G1–G4 close.**
+> The `v1` branch carries the docker compose stack, the sealing queue, reports and a verifiable receipt;
+> the install rehearsal passed all eight steps. In `main` today: the RFC 3161 client (`TimeStampReq`
+> builder, `TimeStampResp` and `TSTInfo` parsers, tested against DER vectors produced by OpenSSL), the
+> append-only punch ledger with its deterministic canonicalization and chain verifier, and the clock-in
+> web piece. **The installable product is the `v1` branch, not `main`.**
+
+**Live demo: <https://openclockin.ixaya.dev>** — public, synthetic data, reset daily, test seals
+(not a NOM-151 conservation receipt).
 
 ## What a NOM-151 seal does and does not do
 
