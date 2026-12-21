@@ -24,8 +24,8 @@ const sistemas = computed(() => [
   {
     id: 'portal',
     nombre: 'Portal del empleado',
-    para: 'Cada persona entra con su cuenta y ve sólo sus propias marcas del periodo.',
-    boton: 'Entrar al portal',
+    para: 'Cada persona entra con su cuenta y ve cómo va su turno; su historial queda a un clic.',
+    boton: 'Entrar a fichar',
     ruta: '/entrar'
   },
   {
