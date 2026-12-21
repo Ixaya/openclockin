@@ -10,9 +10,6 @@ Free, open-source time clock for teams working under Mexican law. Every clock-in
 > append-only punch ledger with its deterministic canonicalization and chain verifier, and the clock-in
 > web piece. **The installable product is the `v1` branch, not `main`.**
 
-**Live demo: <https://openclockin.ixaya.dev>** — public, synthetic data, reset daily, test seals
-(not a NOM-151 conservation receipt).
-
 ## What a NOM-151 seal does and does not do
 
 NOM-151 does not sign a document: it records **that a message existed from a given instant and was not
