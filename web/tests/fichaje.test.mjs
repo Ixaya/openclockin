@@ -14,7 +14,8 @@
  */
 import { after, before, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CENTRO, CLAVE, PERSONAS, levantar, tarro } from './support/entorno.mjs'
+import { execFileSync } from 'node:child_process'
+import { CENTRO, CLAVE, PERSONAS, RAIZ, levantar, tarro } from './support/entorno.mjs'
 
 let entorno
 
@@ -106,16 +107,17 @@ test('la pantalla de fichaje es HTML con formulario POST: funciona sin JavaScrip
   assert.ok(!/se guarda y se sella/.test(cuerpo), 'el botón promete el sello antes de intentarlo')
 })
 
-test('turno en curso: el HTML trae la hora de inicio y el tiempo acumulado', async () => {
+test('turno en curso: el HTML trae la hora de inicio y el tiempo del turno', async () => {
   const jar = tarro()
   await entrar(jar, EMP_2)
   const datos = await formulario(jar)
   await form('/fichar', { _csrf: datos._csrf, _idem: datos._idem, tipo: 'entrada' }, jar)
 
   const conTurno = await html('/fichar', jar)
-  assert.ok(/Turno en curso/.test(conTurno.cuerpo), 'no se muestra el turno en curso')
+  assert.ok(/Cómo vas/.test(conTurno.cuerpo), 'no se anuncia «cómo vas»')
+  assert.ok(/En este turno/.test(conTurno.cuerpo), 'no se muestra el tiempo del turno')
   assert.ok(/Entrada a las/.test(conTurno.cuerpo), 'no se muestra la hora de inicio')
-  assert.ok(/Tiempo trabajado:/.test(conTurno.cuerpo), 'no se muestra el tiempo acumulado')
+  assert.ok(/Acumulado hoy/.test(conTurno.cuerpo), 'no se muestra el tiempo acumulado del día')
 })
 
 test('doble clic: dos POST con el mismo token producen UNA sola marca', async () => {
@@ -371,4 +373,193 @@ test('cerrar sesión la cierra de verdad: después no se puede fichar', async ()
 
   const despues = await html('/fichar', jar)
   assert.equal(despues.estado, 302, 'la sesión seguía abierta después de salir')
+})
+
+/* -------------------------------- el orden de llegada: primero el fichaje, luego el historial */
+
+/** La cuenta de administración que siembra el arnés de esta rama. */
+const ADMIN = 'admin'
+
+/**
+ * Da de alta una persona nueva por las rutas de administración del propio API, igual que el
+ * arnés. Las pruebas que necesitan un día limpio usan su propia persona y no dependen del orden
+ * ni de las marcas que haya dejado otra prueba.
+ */
+async function crearPersona(codigo, pin) {
+  const jar = tarro()
+  const pedirApi = async (ruta, opciones = {}) => {
+    const respuesta = await fetch(`${entorno.api}${ruta}`, {
+      redirect: 'manual',
+      ...opciones,
+      headers: { ...(opciones.headers || {}), cookie: jar.cabecera() }
+    })
+    jar.guardar(respuesta)
+    return respuesta
+  }
+  const csrfDe = async (ruta) => {
+    const cuerpo = await (await pedirApi(ruta)).text()
+    const encontrado = cuerpo.match(/name="_csrf" value="([^"]+)"/)
+    assert.ok(encontrado, `el API no sirve ${ruta} con su _csrf`)
+    return encontrado[1]
+  }
+  const enviar = (ruta, datos) =>
+    pedirApi(ruta, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams(datos).toString()
+    })
+
+  await enviar('/entrar', {
+    _csrf: await csrfDe('/entrar'),
+    codigo: ADMIN,
+    contrasena: CLAVE
+  })
+  const alta = await enviar('/admin/trabajadores', {
+    _csrf: await csrfDe('/admin/trabajadores'),
+    codigo,
+    nombre: `Trabajadora de Prueba ${codigo.slice(-3)}`,
+    acceso: codigo,
+    rol: 'worker',
+    contrasena: CLAVE,
+    pin
+  })
+  const ubicacion = alta.headers.get('location') ?? ''
+  assert.ok(ubicacion.includes('error=alta'), `no se dio de alta ${codigo}: ${ubicacion}`)
+}
+
+/** Hoy en la zona del centro y el desfase de esa zona, de `Intl` y no escrito a mano. */
+function hoyDelCentro() {
+  const ahora = new Date()
+  const dia = new Intl.DateTimeFormat('en-CA', { timeZone: CENTRO.zona }).format(ahora)
+  const nombre = new Intl.DateTimeFormat('en-US', {
+    timeZone: CENTRO.zona,
+    timeZoneName: 'longOffset'
+  })
+    .formatToParts(ahora)
+    .find((parte) => parte.type === 'timeZoneName').value
+  return { dia, desfase: nombre.replace('GMT', '') }
+}
+
+/**
+ * Una marca en el instante que se diga, por el mismo camino que un fichaje de verdad
+ * (`Ledger::appendPunch`, con su documento canónico y su hash). El reloj de PostgreSQL no se
+ * puede mover desde una prueba, y para comprobar el acumulado de un día hace falta un día.
+ */
+function marcar(worker, tipo, instante, dia) {
+  const codigo = [
+    `require '${RAIZ}/vendor/autoload.php';`,
+    '$pdo = OpenClockIn\\Db::fromEnv();',
+    '(new OpenClockIn\\Ledger($pdo))->appendPunch(new OpenClockIn\\PunchRecord(',
+    `  OpenClockIn\\Uuid::v4(), ${JSON.stringify(worker)}, ${JSON.stringify(CENTRO.codigo)},`,
+    `  ${JSON.stringify(dia)}, ${JSON.stringify(tipo)},`,
+    `  new DateTimeImmutable(${JSON.stringify(instante)}), 'web'`,
+    '));'
+  ].join('\n')
+  const anfitrion = process.env.PGHOST || '127.0.0.1'
+  const puerto = process.env.PGPORT || '5432'
+  const usuario = process.env.PGUSER || ''
+  execFileSync(process.env.OPENCLOCKIN_PHP || 'php', ['-r', codigo], {
+    cwd: RAIZ,
+    env: {
+      ...process.env,
+      PGHOST: anfitrion,
+      PGPORT: puerto,
+      PGUSER: usuario,
+      DATABASE_URL: `postgres://${usuario ? `${usuario}@` : ''}${anfitrion}:${puerto}/${entorno.baseDatos}`
+    }
+  })
+}
+
+test('entrar lleva a /fichar: se entra a trabajar, no al historial', async () => {
+  const jar = tarro()
+  const pagina = await html('/entrar', jar)
+  const respuesta = await form(
+    '/entrar',
+    { _csrf: campo(pagina.cuerpo, '_csrf'), codigo: PERSONAS[0].codigo, contrasena: CLAVE },
+    jar
+  )
+  assert.equal(respuesta.estado, 303)
+  assert.equal(respuesta.ubicacion, '/fichar', `la persona aterrizó en ${respuesta.ubicacion}`)
+})
+
+test('/fichar contesta «cómo vas» sin un clic: sin turno, trabajando desde y en comida desde', async () => {
+  const codigo = 'EMP-904'
+  await crearPersona(codigo, '1357')
+  const jar = tarro()
+  await entrar(jar, codigo)
+
+  const sinTurno = await html('/fichar', jar)
+  assert.match(sinTurno.cuerpo, /Sin turno/, 'no dice que no hay turno abierto')
+  assert.match(sinTurno.cuerpo, /Acumulado hoy[\s\S]{0,80}0 min 00 s/, 'no dice el acumulado del día')
+  assert.match(sinTurno.cuerpo, /Ver mi historial/, 'no hay enlace al historial')
+  assert.match(sinTurno.cuerpo, /href="\/mis-marcas"/, 'el enlace al historial no lleva a /mis-marcas')
+
+  const entrada = await formulario(jar)
+  await form('/fichar', { _csrf: entrada._csrf, _idem: entrada._idem, tipo: 'entrada' }, jar)
+
+  const trabajando = await html('/fichar', jar)
+  assert.match(trabajando.cuerpo, /Trabajando desde las \d{2}:\d{2}/, 'no dice desde qué hora trabaja')
+  assert.match(trabajando.cuerpo, /En este turno/, 'no dice cuánto lleva el turno')
+  assert.match(trabajando.cuerpo, /Entrada a las/, 'no dice la hora de entrada')
+  assert.match(trabajando.cuerpo, /Acumulado hoy/, 'no dice el acumulado del día')
+  assert.match(trabajando.cuerpo, /Ver mi historial/, 'con el turno abierto desaparece el historial')
+
+  const comida = await formulario(jar)
+  await form('/fichar', { _csrf: comida._csrf, _idem: comida._idem, tipo: 'comida_inicio' }, jar)
+
+  const enComida = await html('/fichar', jar)
+  assert.match(enComida.cuerpo, /En comida desde las \d{2}:\d{2}/, 'no dice desde qué hora está en comida')
+  assert.match(enComida.cuerpo, /Acumulado hoy/, 'en comida desaparece el acumulado')
+})
+
+test('el acumulado de hoy suma los tramos del día, sin clasificar nada', async () => {
+  const codigo = 'EMP-905'
+  await crearPersona(codigo, '2469')
+
+  const { dia, desfase } = hoyDelCentro()
+  const instante = (hora) => `${dia}T${hora}:00.000${desfase}`
+  // Un día cerrado y conocido: 09:00–13:00 y 14:00–18:00, con la comida en medio.
+  for (const [tipo, hora] of [
+    ['in', '09:00'],
+    ['meal_start', '13:00'],
+    ['meal_end', '14:00'],
+    ['out', '18:00']
+  ]) {
+    marcar(codigo, tipo, instante(hora), dia)
+  }
+
+  const jar = tarro()
+  await entrar(jar, codigo)
+  const { cuerpo } = await html('/fichar', jar)
+
+  assert.match(
+    cuerpo,
+    /Acumulado hoy<\/span>[\s\S]{0,80}8 h 00 min/,
+    'el acumulado de hoy no es la suma de los tramos (09–13 y 14–18 son ocho horas)'
+  )
+  assert.match(cuerpo, /Sin turno/, 'el último tramo está cerrado: no hay turno abierto')
+})
+
+test('la confirmación trae la hora del servidor, el id del recibo y el sello sin adornos', async () => {
+  const codigo = 'EMP-906'
+  await crearPersona(codigo, '4680')
+  const jar = tarro()
+  await entrar(jar, codigo)
+
+  const datos = await formulario(jar)
+  const respuesta = await form('/fichar', { ...datos, tipo: 'entrada' }, jar)
+  assert.equal(respuesta.estado, 303, `no se fichó: ${respuesta.estado}`)
+  const id = marcaDe(respuesta.ubicacion)
+  assert.ok(id, `la marca no se creó: ${respuesta.ubicacion}`)
+
+  const { cuerpo } = await html(rutaDe(respuesta.ubicacion), jar)
+  assert.match(cuerpo, /Hora del servidor/, 'la confirmación no dice que la hora es del servidor')
+  assert.match(cuerpo, /Id del recibo/, 'la confirmación no da el id del recibo')
+  assert.ok(cuerpo.includes(id), 'el id del recibo no es el de la marca')
+  // Sin PSC no hay sello: la etiqueta no puede decir «Sellada» y sí que no hay constancia.
+  assert.match(cuerpo, /En cola de sellado/, 'el sello no dice que está en cola')
+  assert.doesNotMatch(cuerpo, />Sellada</, 'el sello dice «Sellada» sin PSC')
+  assert.match(cuerpo, /no se emite constancia de tiempo/, 'no dice que sin PSC no hay constancia')
+  assert.match(cuerpo, /Ver mi historial/, 'la confirmación no deja el historial a la vista')
+  assert.match(cuerpo, /href="\/mis-marcas"/, 'la confirmación no enlaza al historial')
 })

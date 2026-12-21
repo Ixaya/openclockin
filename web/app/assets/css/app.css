@@ -229,6 +229,94 @@ h2 {
   border-color: var(--ix-color-rule-strong);
 }
 
+/* ------------------------------------------------------- fichaje: cabecera */
+
+/*
+ * Cabecera de /fichar: el título con el enlace al historial a su derecha y, debajo, quién
+ * mira y qué día es. El historial es lo segundo: siempre a la vista, sin competir con el
+ * fichaje ni robarle ancho a la línea de identificación.
+ */
+.fichar__titulo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ix-space-2) var(--ix-space-4);
+}
+
+.fichar__historial {
+  margin: 0;
+  font-size: var(--ix-text-sm);
+}
+
+.fichar__historial a {
+  color: var(--ix-color-link);
+  text-underline-offset: 0.2em;
+}
+
+/* ----------------------------------------------------- «cómo vas» (empleado) */
+
+/* La frase que responde a «cómo vas»: «Sin turno», «Trabajando desde las 09:02»… */
+.comovas__frase {
+  margin: var(--ix-space-3) 0 0;
+  font-size: var(--ix-text-lg);
+  font-weight: var(--ix-weight-bold);
+}
+
+@media (min-width: 60rem) {
+  .comovas__frase {
+    font-size: var(--ix-text-xl);
+  }
+}
+
+.comovas__cifra {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--ix-space-1) var(--ix-space-2);
+  margin: var(--ix-space-4) 0 0;
+}
+
+.comovas__rotulo {
+  color: var(--ix-color-text-muted);
+  font-size: var(--ix-text-sm);
+}
+
+.comovas__valor {
+  font-family: var(--ix-font-mono);
+  font-size: clamp(1.75rem, 1.35rem + 1.4vw, 2.25rem);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--ix-weight-bold);
+  line-height: 1.15;
+}
+
+/* El acumulado del día no es la cifra principal de la tarjeta: va un escalón por debajo. */
+.comovas__cifra--hoy {
+  margin-top: var(--ix-space-3);
+}
+
+.comovas__cifra--hoy .comovas__valor {
+  font-size: clamp(1.25rem, 1.05rem + 0.8vw, 1.5rem);
+}
+
+/*
+ * En el móvil la tarjeta se aprieta un poco: el estado, el turno, la entrada, el acumulado y
+ * el botón de fichar tienen que caber en la primera pantalla sin desplazar.
+ */
+@media (max-width: 59.999rem) {
+  .rejilla--fichaje {
+    gap: var(--ix-space-3);
+  }
+
+  .rejilla--fichaje .tarjeta {
+    padding: var(--ix-space-4);
+  }
+
+  .rejilla--fichaje .comovas__cifra {
+    margin-top: var(--ix-space-3);
+  }
+}
+
 /* -------------------------------------------------------------- estado turno */
 
 .turno__cabecera {

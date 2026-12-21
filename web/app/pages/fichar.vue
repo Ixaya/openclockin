@@ -98,6 +98,10 @@ useHead({
       <SelloEstado :sello="confirmacion.marca.sello" :zona="estado.servidor.zona" />
 
       <p class="confirmacion__huella">
+        Id del recibo: <code class="mono" :title="confirmacion.marca.id">{{ confirmacion.marca.id }}</code>
+      </p>
+
+      <p class="confirmacion__huella">
         Huella SHA-256 del registro:
         <code class="mono" :title="confirmacion.marca.hash">{{
           huellaCorta(confirmacion.marca.hash)
@@ -107,7 +111,7 @@ useHead({
 
       <ul class="confirmacion__pasos">
         <li><NuxtLink to="/fichar">Volver a fichar</NuxtLink></li>
-        <li><NuxtLink to="/mis-marcas">Ver mis marcas</NuxtLink></li>
+        <li><NuxtLink to="/mis-marcas">Ver mi historial</NuxtLink></li>
         <li v-if="estado.modo === 'web'">
           <form method="post" action="/salir">
             <input type="hidden" name="_csrf" :value="estado.formulario?.csrf ?? ''" />
@@ -124,8 +128,17 @@ useHead({
 
     <!-- ---------- Fichaje ---------- -->
     <template v-else>
-      <header>
-        <h1>Fichar</h1>
+      <header class="fichar__cabecera">
+        <div class="fichar__titulo">
+          <h1>Fichar</h1>
+          <!--
+            El historial no es la pantalla de llegada: se entra a trabajar y lo que se ve es
+            «cómo vas». Está detrás de este enlace, discreto y siempre a la vista.
+          -->
+          <p class="fichar__historial">
+            <NuxtLink to="/mis-marcas">Ver mi historial</NuxtLink>
+          </p>
+        </div>
         <p class="nota mt-2">
           {{ estado.trabajador.nombre }} · {{ estado.centro?.nombre }} ·
           {{ diaLargo(estado.servidor.ahoraUtc, estado.servidor.zona) }}
@@ -136,12 +149,14 @@ useHead({
         <strong>No se fichó.</strong> {{ mensajeError }}
       </p>
 
-      <div class="rejilla">
-        <EstadoTurno
+      <div class="rejilla rejilla--fichaje">
+        <ComoVas
           :turno="turno"
           :ultima="estado.ultima"
           :ahora-utc="estado.servidor.ahoraUtc"
           :zona="estado.servidor.zona"
+          :dia="estado.servidor.dia"
+          :periodo="estado.periodo"
         />
 
         <section class="tarjeta tarjeta--accion" aria-labelledby="titulo-accion">
@@ -165,8 +180,9 @@ useHead({
       </div>
 
       <p class="nota mt-6">
-        La hora que se guarda es la del servidor, no la del teléfono.
-        <NuxtLink to="/mis-marcas">Ver mis marcas del periodo</NuxtLink>.
+        La hora que se guarda es la del servidor, no la del teléfono. Se cuenta desde la entrada;
+        la comida y las pausas no suman, y el acumulado de hoy es la suma de los tramos del día,
+        sin clasificarlos.
       </p>
     </template>
   </main>
