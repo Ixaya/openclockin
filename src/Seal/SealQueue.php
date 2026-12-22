@@ -167,6 +167,31 @@ final class SealQueue
         }
     }
 
+    /**
+     * Guarda la constancia sin cerrar el trabajo.
+     *
+     * Hace falta desde que una marca puede tener varias pruebas: con un PSC y un anclaje, la
+     * constancia del PSC se guarda en cuanto llega y el trabajo se cierra cuando están todas. El
+     * choque con `seal_one_per_punch` es esperado (reintento tras un proceso que murió entre
+     * recibir el token y guardarlo) y se traga: la evidencia que queda es la primera que entró.
+     */
+    public function recordSeal(SealRecord $seal): void
+    {
+        try {
+            (new Ledger($this->pdo))->recordSeal($seal);
+        } catch (PDOException $e) {
+            if ($e->getCode() !== '23505') {
+                throw $e;
+            }
+        }
+    }
+
+    /** Da el trabajo por terminado sin guardar nada más (sus pruebas ya están guardadas). */
+    public function closeThrough(string $jobUid): void
+    {
+        $this->close($jobUid);
+    }
+
     public function markFailed(string $jobUid, int $attempts, string $error, bool $permanent = false): void
     {
         $statement = $this->pdo->prepare(

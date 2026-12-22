@@ -171,7 +171,7 @@ foreach (explode("\n", wordwrap($attests['occurred_at'] ?? EvidenceReceipt::ATTE
 if ($report['seal'] !== null) {
     /** @var array<string, mixed> $seal */
     $seal = $report['seal'];
-    printf("sellada      %s\n", (string) $seal['gen_time']);
+    printf("sello        %s · nivel %s\n", (string) $seal['gen_time'], (string) ($seal['level'] ?? '(sin declarar)'));
     foreach (explode("\n", wordwrap($attests['gen_time'] ?? EvidenceReceipt::ATTESTED['gen_time'], 94, "\n", false)) as $line) {
         printf("             %s\n", $line);
     }
@@ -185,8 +185,31 @@ if ($report['seal'] !== null) {
         printf("             %s\n", (string) $seal['openssl_detail']);
     }
 } else {
-    fwrite(STDOUT, "sellada      —\n");
-    printf("             %s\n", 'la marca está registrada y no hay sello que comprometa su hash: este recibo no prueba existencia ante terceros');
+    fwrite(STDOUT, "sello        —\n");
+    printf("             %s\n", 'esta marca no tiene constancia de un PSC');
+}
+
+// Los anclajes públicos se enseñan aparte y con su nivel, nunca como si fueran constancias.
+foreach ($report['anchors'] ?? [] as $anchor) {
+    if (! is_array($anchor)) {
+        continue;
+    }
+
+    printf(
+        "anclaje      %s · %s · %s\n",
+        (string) ($anchor['provider_code'] ?? '?'),
+        (string) ($anchor['kind'] ?? '?'),
+        (string) ($anchor['state'] ?? '?'),
+    );
+    printf("             nivel: %s\n", (string) ($anchor['statement'] ?? $anchor['level'] ?? '?'));
+    printf("             acreditado desde: %s\n", (string) ($anchor['attested_at'] ?? 'todavía sin bloque'));
+    if (($anchor['detail'] ?? '') !== '') {
+        printf("             %s\n", (string) $anchor['detail']);
+    }
+}
+
+if ($report['seal'] === null && ($report['anchors'] ?? []) === []) {
+    printf("             %s\n", 'la marca está registrada y no hay ninguna prueba que comprometa su hash: este recibo no prueba existencia ante terceros');
 }
 
 fwrite(STDOUT, "\n");

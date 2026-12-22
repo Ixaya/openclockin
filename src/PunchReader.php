@@ -41,6 +41,13 @@ final class PunchReader
                     to_char(p.occurred_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS occurred_at,
                     to_char(p.occurred_at AT TIME ZONE s.timezone, \'HH24:MI\') AS occurred_local,
                     (se.uid IS NOT NULL)::int AS sealed,
+                    se.level AS seal_level,
+                    (SELECT a.state
+                       FROM anchor a
+                      WHERE a.punch_uid = p.uid
+                        AND NOT EXISTS (SELECT 1 FROM anchor hijo WHERE hijo.upgrades_uid = a.uid)
+                      ORDER BY (a.state = \'confirmed\') DESC
+                      LIMIT 1) AS anchor_state,
                     (pc.uid IS NOT NULL)::int AS corrected,
                     pc.replaces_uid AS superseded_by,
                     pc.author AS correction_author,
@@ -70,6 +77,8 @@ final class PunchReader
                 'origin' => (string) $row['origin'],
                 'supersedes' => $nullable($row['supersedes_uid']),
                 'sealed' => (int) $row['sealed'] === 1,
+                'seal_level' => $nullable($row['seal_level']),
+                'anchor_state' => $nullable($row['anchor_state']),
                 'corrected' => $corrected,
                 'superseded_by' => $nullable($row['superseded_by']),
                 'correction_author' => $nullable($row['correction_author']),
@@ -113,7 +122,14 @@ final class PunchReader
         $statement = $this->pdo->prepare(
             'SELECT p.uid, w.code AS worker_code, p.kind, p.origin,
                     to_char(p.occurred_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS occurred_at,
-                    (s.uid IS NOT NULL)::int AS sealed
+                    (s.uid IS NOT NULL)::int AS sealed,
+                    s.level AS seal_level,
+                    (SELECT a.state
+                       FROM anchor a
+                      WHERE a.punch_uid = p.uid
+                        AND NOT EXISTS (SELECT 1 FROM anchor hijo WHERE hijo.upgrades_uid = a.uid)
+                      ORDER BY (a.state = \'confirmed\') DESC
+                      LIMIT 1) AS anchor_state
                FROM punch p
                JOIN worker w ON w.uid = p.worker_id
                LEFT JOIN seal s ON s.punch_uid = p.uid
@@ -130,6 +146,8 @@ final class PunchReader
             'occurred_at' => (string) $row['occurred_at'],
             'origin' => (string) $row['origin'],
             'sealed' => (int) $row['sealed'] === 1,
+            'seal_level' => $row['seal_level'] === null ? null : (string) $row['seal_level'],
+            'anchor_state' => $row['anchor_state'] === null ? null : (string) $row['anchor_state'],
         ], $statement->fetchAll());
     }
 

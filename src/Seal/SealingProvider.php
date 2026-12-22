@@ -32,8 +32,31 @@ use OpenClockIn\SealRecord;
  */
 interface SealingProvider
 {
+    /** PSC acreditado: habla RFC 3161 y emite constancias de conservación NOM-151. */
+    public const KIND_RFC3161 = 'rfc3161';
+
+    /** Anclaje en la cadena de Bitcoin por calendarios OpenTimestamps. */
+    public const KIND_OPENTIMESTAMPS = 'opentimestamps';
+
+    /** Anclaje en un registro de transparencia por HTTP (árbol de merkle, prueba de inclusión). */
+    public const KIND_TRANSPARENCY_LOG = 'transparency_log';
+
     /** Código del proveedor (`sealing_provider.code`), que se copia a cada sello emitido. */
     public function code(): string;
+
+    /**
+     * De qué tipo es: `rfc3161`, `opentimestamps` o `transparency_log`. Es lo que decide si lo
+     * que devuelve `seal()` es una constancia (`seal`) o un anclaje (`anchor`), y por eso no se
+     * puede escribir a mano en una fila: lo dice la implementación.
+     */
+    public function kind(): string;
+
+    /**
+     * Qué nivel de prueba produce: `psc_nom151`, `public_anchor`, `self_signed` o `test`. Igual
+     * que `kind()`, sale de la implementación y se copia a la evidencia al emitirla, porque un
+     * recibo se lee años después, cuando la configuración ya cambió.
+     */
+    public function level(): string;
 
     /** Política que se pide (`reqPolicy`). Nula si el proveedor no tiene una declarada. */
     public function policyOid(): ?string;

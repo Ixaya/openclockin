@@ -1,0 +1,139 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * php bin/anchor-upgrade [--provider=<code>] [--punch=<uid>] [--limit=N] [--json]
+ *
+ * Mejora las pruebas de anclaje de OpenTimestamps que están **pendientes**: pregunta al
+ * calendario si ya hay bloque, pega lo que traiga y, si hay atestación de Bitcoin, trae la
+ * cabecera del bloque y la guarda con la prueba.
+ *
+ * Es lo único de este producto que sale a la red después de anclar, y sólo para mejorar una
+ * prueba; el que verifica un recibo no sale a ningún sitio. Por eso la cabecera viaja dentro del
+ * paquete de evidencia.
+ *
+ * No toca las marcas ni las constancias: escribe una fila nueva en `anchor` que apunta a la
+ * anterior (`upgrades_uid`). El pendiente se queda: su fecha dice cuándo se pidió el anclaje.
+ *
+ * Códigos de salida: 0 bien (haya mejorado algo o no) · 1 error inesperado · 2 configuración
+ * inservible · 3 uso.
+ */
+
+use OpenClockIn\Anchor\AnchorStore;
+use OpenClockIn\Anchor\OpenTimestampsProvider;
+use OpenClockIn\Db;
+use OpenClockIn\Seal\ProviderRegistry;
+use OpenClockIn\Seal\SealingProvider;
+use OpenClockIn\Seal\TransportException;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$providerCode = null;
+$punchUid = null;
+$limit = 50;
+$asJson = false;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if (str_starts_with($argument, '--provider=')) {
+        $providerCode = substr($argument, 11);
+    } elseif (str_starts_with($argument, '--punch=')) {
+        $punchUid = substr($argument, 8);
+    } elseif (str_starts_with($argument, '--limit=')) {
+        $limit = (int) substr($argument, 8);
+        if ($limit < 1) {
+            fwrite(STDERR, "--limit tiene que ser al menos 1\n");
+            exit(3);
+        }
+    } elseif ($argument === '--json') {
+        $asJson = true;
+    } elseif ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/anchor-upgrade [--provider=<code>] [--limit=N] [--json]\n");
+        exit(0);
+    } else {
+        fwrite(STDERR, "argumento desconocido: {$argument}\n");
+        exit(3);
+    }
+}
+
+try {
+    $pdo = Db::fromEnv();
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: no se pudo conectar a la base: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+
+$registry = ProviderRegistry::fromEnvironment($pdo);
+
+try {
+    $witnesses = $providerCode === null
+        ? $registry->witnesses()
+        : array_filter([$registry->provider((array) $registry->row($providerCode))]);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: ' . $e->getMessage() . "\n");
+    exit(2);
+}
+
+$store = new AnchorStore($pdo);
+$upgraded = [];
+$errors = [];
+
+foreach ($witnesses as $witness) {
+    if (! $witness instanceof OpenTimestampsProvider) {
+        continue;
+    }
+
+    foreach ($store->pendingOf($witness->code(), $limit) as $pending) {
+        if ($punchUid !== null && $pending['punch_uid'] !== $punchUid) {
+            continue;
+        }
+
+        try {
+            $improved = $witness->upgrade($pending['proof']);
+        } catch (TransportException $e) {
+            $errors[] = sprintf('%s: %s', $pending['punch_uid'], $e->getMessage());
+
+            continue;
+        }
+
+        if ($improved === null) {
+            continue;
+        }
+
+        $stored = $store->record($pending['punch_uid'], $improved, $pending['uid']);
+        $upgraded[] = [
+            'anchored_at' => $improved->attestedAt,
+            'punch_uid' => $pending['punch_uid'],
+            'provider_code' => $improved->providerCode,
+            'state' => $improved->state,
+            'stored' => $stored,
+        ];
+    }
+}
+
+if ($asJson) {
+    fwrite(STDOUT, json_encode(['errors' => $errors, 'upgraded' => $upgraded], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+    exit(0);
+}
+
+if ($upgraded === [] && $errors === []) {
+    fwrite(STDOUT, "no hay ninguna prueba pendiente que se pueda mejorar\n");
+    exit(0);
+}
+
+foreach ($upgraded as $row) {
+    fwrite(STDOUT, sprintf(
+        "%s  %s  %s  %s\n",
+        $row['state'] === 'confirmed' ? 'CONFIRMADA' : 'PENDIENTE ',
+        $row['punch_uid'],
+        $row['provider_code'],
+        $row['anchored_at'] === null ? 'sin bloque todavía' : 'bloque con fecha ' . $row['anchored_at'],
+    ));
+}
+
+foreach ($errors as $error) {
+    fwrite(STDERR, 'aviso: ' . $error . "\n");
+}
+
+exit(0);

@@ -6,6 +6,8 @@ namespace OpenClockIn;
 
 use DateTimeImmutable;
 use InvalidArgumentException;
+use OpenClockIn\Anchor\AnchorStore;
+use OpenClockIn\Anchor\SealLevel;
 use OpenClockIn\Seal\SealQueue;
 use PDO;
 use RuntimeException;
@@ -139,10 +141,10 @@ final class Ledger
         $statement = $this->pdo->prepare(
             'INSERT INTO seal
                  (punch_uid, message_imprint, hash_algorithm, policy_oid, serial_number, gen_time, tsa_subject, token, token_sha256,
-                  provider_code, ca_chain_pem, ca_chain_sha256)
+                  provider_code, ca_chain_pem, ca_chain_sha256, level)
              VALUES
                  (:punch_uid, decode(:imprint, \'hex\'), \'sha256\', :policy_oid, :serial_number, :gen_time, :tsa_subject, decode(:token, \'hex\'), decode(:token_sha256, \'hex\'),
-                  :provider_code, :ca_chain_pem, decode(:ca_chain_sha256, \'hex\'))'
+                  :provider_code, :ca_chain_pem, decode(:ca_chain_sha256, \'hex\'), :level)'
         );
         $statement->bindValue(':punch_uid', $seal->punchUid);
         $statement->bindValue(':imprint', $seal->messageImprintHex);
@@ -152,6 +154,9 @@ final class Ledger
         $statement->bindValue(':tsa_subject', $seal->tsaSubject);
         $statement->bindValue(':token', bin2hex($seal->tokenDer));
         $statement->bindValue(':token_sha256', hash('sha256', $seal->tokenDer));
+        // El nivel viaja con la constancia: es lo que impide que un token de una TSA de pruebas se
+        // presente años después como constancia NOM-151.
+        $statement->bindValue(':level', $seal->level ?? SealLevel::PSC_NOM151);
         // La cadena del proveedor se guarda CON la constancia: es lo que permite verificarla
         // dentro de dos años, cuando la instancia ya selle con otro PSC.
         $statement->bindValue(':provider_code', $seal->providerCode);
@@ -227,7 +232,7 @@ final class Ledger
         }
 
         $seal = $this->one(
-            'SELECT uid, policy_oid, serial_number, gen_time, tsa_subject,
+            'SELECT uid, policy_oid, serial_number, gen_time, tsa_subject, level,
                     encode(message_imprint, \'hex\') AS message_imprint,
                     encode(token_sha256, \'hex\') AS token_sha256, encode(token, \'base64\') AS token_b64
                FROM seal WHERE punch_uid = :uid',
@@ -248,6 +253,10 @@ final class Ledger
             [':uid' => $punchUid],
         );
 
+        // Las pruebas de anclaje público de esta marca: una por tercero, la última de cada uno.
+        // Van con su nivel y su frase, para que el recibo no pueda decir «sellada» a secas.
+        $anchors = (new AnchorStore($this->pdo))->latestForPunch($punchUid);
+
         $document = [
             'attests' => EvidenceReceipt::ATTESTED,
             'canon' => $formatVersion,
@@ -264,6 +273,7 @@ final class Ledger
             ],
             'seal' => $seal === null ? null : [
                 'gen_time' => Instant::toCanonical(Instant::fromPg($seal['gen_time'])),
+                'level' => $seal['level'],
                 'message_imprint' => $seal['message_imprint'],
                 'policy_oid' => $seal['policy_oid'],
                 'serial_number' => $seal['serial_number'],
@@ -281,6 +291,21 @@ final class Ledger
                 'token_sha256' => $r['token_sha256'],
                 'uid' => $r['uid'],
             ], $refreshes),
+            'anchors' => array_map(static fn (array $a): array => [
+                'anchored_at' => $a['anchored_at'],
+                'attested_at' => $a['attested_at'],
+                'detail' => $a['detail'],
+                'digest' => $a['digest'],
+                'headers' => (object) $a['headers'],
+                'kind' => $a['kind'],
+                'level' => $a['level'],
+                'proof' => $a['proof_b64'],
+                'proof_sha256' => $a['proof_sha256'],
+                'provider_code' => $a['provider_code'],
+                'state' => $a['state'],
+                'statement' => SealLevel::statement((string) $a['level']),
+                'uid' => $a['uid'],
+            ], $anchors),
             'corrections' => array_map(static fn (array $c): array => [
                 'author' => $c['author'],
                 'canonical' => $c['canonical'],

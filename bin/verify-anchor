@@ -1,0 +1,180 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * php bin/verify-anchor <prueba.ots|prueba.json> --digest=<sha256> [--headers=<fichero.json>] [--json]
+ *
+ * Verifica una prueba de anclaje **sin base de datos y sin red**. Las cabeceras de bloque que
+ * necesite van en el fichero (`--headers`), o vienen dentro de la prueba cuando es la de un
+ * registro de transparencia. Nunca se piden a nadie: verificar no puede depender de que un
+ * explorador esté en pie dentro de diez años.
+ *
+ * Qué dice el veredicto, y qué no:
+ *
+ *   verificado      la prueba se recalcula desde la huella y llega a un bloque cuya cabecera
+ *                   cuadra (raíz de merkle y prueba de trabajo), o a la raíz de un registro
+ *   pendiente       el calendario aceptó la huella y todavía no hay bloque: acredita que se
+ *                   pidió el anclaje, no un instante
+ *   sin verificar   falta la cabecera del bloque: no se afirma nada
+ *   falla           la prueba no se sostiene (otra huella, otro camino, otra raíz)
+ *
+ * En ningún caso se dice «constancia»: un anclaje público no lo es.
+ *
+ * Códigos de salida: 0 verificado o pendiente · 1 falla · 2 sin verificar · 3 uso o fichero
+ * ilegible.
+ */
+
+use OpenClockIn\Anchor\MerkleProof;
+use OpenClockIn\Anchor\OtsProof;
+use OpenClockIn\Anchor\OtsVerifier;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$path = null;
+$digest = null;
+$headersFile = null;
+$asJson = false;
+
+$arguments = array_slice($argv, 1);
+foreach ($arguments as $index => $argument) {
+    if ($argument === '--json') {
+        $asJson = true;
+    } elseif ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/verify-anchor <prueba> --digest=<sha256> [--headers=<fichero.json>] [--json]\n");
+        exit(0);
+    } elseif (str_starts_with($argument, '--digest=')) {
+        $digest = substr($argument, 9);
+    } elseif ($argument === '--digest') {
+        $digest = $arguments[$index + 1] ?? null;
+    } elseif (str_starts_with($argument, '--headers=')) {
+        $headersFile = substr($argument, 10);
+    } elseif ($argument === '--headers') {
+        $headersFile = $arguments[$index + 1] ?? null;
+    } elseif (! str_starts_with($argument, '--') && $path === null) {
+        $path = $argument;
+    } else {
+        fwrite(STDERR, "argumento desconocido: {$argument}\n");
+        exit(3);
+    }
+}
+
+if ($path === null || $digest === null) {
+    fwrite(STDERR, "uso: bin/verify-anchor <prueba> --digest=<sha256> [--headers=<fichero.json>] [--json]\n");
+    exit(3);
+}
+
+$digest = strtolower(trim($digest));
+if (preg_match('/^[0-9a-f]{64}$/', $digest) !== 1) {
+    fwrite(STDERR, "la huella tiene que ser un SHA-256 en hex de 64 caracteres\n");
+    exit(3);
+}
+
+if (! is_file($path)) {
+    fwrite(STDERR, "no existe el fichero {$path}\n");
+    exit(3);
+}
+
+$proofBytes = (string) file_get_contents($path);
+$headers = [];
+
+if ($headersFile !== null) {
+    $raw = is_file($headersFile) ? (string) file_get_contents($headersFile) : '';
+    $decoded = json_decode($raw, true);
+    if (! is_array($decoded)) {
+        fwrite(STDERR, "el fichero de cabeceras tiene que ser un objeto JSON {altura: hex}\n");
+        exit(3);
+    }
+    foreach ($decoded as $height => $header) {
+        if (is_string($header) && $header !== '') {
+            $headers[(int) $height] = $header;
+        }
+    }
+}
+
+if ($proofBytes !== '' && str_starts_with($proofBytes, '{')) {
+    // Prueba de un registro de transparencia: se verifica la inclusión.
+    $proof = json_decode($proofBytes, true);
+    if (! is_array($proof) || ($proof['format'] ?? null) !== MerkleProof::FORMAT) {
+        fwrite(STDERR, "la prueba no declara el formato " . MerkleProof::FORMAT . "\n");
+        exit(3);
+    }
+
+    $leaf = (string) ($proof['leaf'] ?? '');
+    $raw = preg_match('/^[0-9a-f]{64}$/', $leaf) === 1 ? (string) hex2bin($leaf) : '';
+    $ok = $raw !== '' && hash_equals($digest, $leaf) && MerkleProof::verify($raw, (array) ($proof['path'] ?? []), (string) ($proof['root'] ?? ''));
+
+    if ($asJson) {
+        fwrite(STDOUT, json_encode([
+            'attested_at' => $proof['signed_at'] ?? null,
+            'digest' => $digest,
+            'inclusion' => $ok,
+            'kind' => 'transparency_log',
+            'log' => $proof['log'] ?? null,
+            'state' => $ok ? 'confirmed' : 'failed',
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES) . "\n");
+        exit($ok ? 0 : 1);
+    }
+
+    fwrite(STDOUT, $ok ? "verificado: la huella está incluida en el árbol del registro\n" : "falla: la prueba de inclusión no cuadra\n");
+    fwrite(STDOUT, "el registro afirma el instante ({$proof['signed_at']}); no hay prueba de trabajo que lo respalde\n");
+    exit($ok ? 0 : 1);
+}
+
+try {
+    $proof = OtsProof::parse($proofBytes);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'la prueba no se puede leer: ' . $e->getMessage() . "\n");
+    exit(3);
+}
+
+$verification = OtsVerifier::verify($proof, $digest, $headers);
+
+if ($asJson) {
+    fwrite(STDOUT, json_encode([
+        'attestations' => $verification['attestations'],
+        'attested_at' => $verification['attested_at'],
+        'checks' => $verification['checks'],
+        'digest' => $digest,
+        'kind' => 'opentimestamps',
+        'state' => $verification['state'],
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+    exit(match ($verification['state']) {
+        OtsVerifier::CONFIRMED, OtsVerifier::PENDING => 0,
+        OtsVerifier::UNVERIFIED => 2,
+        default => 1,
+    });
+}
+
+fwrite(STDOUT, "anclaje público (OpenTimestamps) de la huella {$digest}\n");
+fwrite(STDOUT, "no es una constancia NOM-151: la emite un PSC acreditado, no un calendario\n");
+fwrite(STDOUT, "\n");
+
+foreach ($verification['checks'] as $check) {
+    fwrite(STDOUT, sprintf("  %s %s: %s\n", $check['ok'] ? 'OK  ' : 'NO  ', $check['id'], $check['detail']));
+}
+
+fwrite(STDOUT, "\n");
+
+foreach ($verification['attestations'] as $attestation) {
+    fwrite(STDOUT, sprintf(
+        "  · %s — %s\n",
+        (string) ($attestation['type'] ?? '?'),
+        (string) ($attestation['detail'] ?? $attestation['attests'] ?? ''),
+    ));
+}
+
+fwrite(STDOUT, "\n");
+fwrite(STDOUT, match ($verification['state']) {
+    OtsVerifier::CONFIRMED => 'veredicto: VERIFICADO — la huella está en el bloque ' . ($verification['attested_at'] ?? '') . "\n",
+    OtsVerifier::PENDING => "veredicto: PENDIENTE — el calendario la aceptó y todavía no hay bloque; acredita que se pidió, no un instante\n",
+    OtsVerifier::UNVERIFIED => "veredicto: SIN VERIFICAR — falta la cabecera del bloque para comprobarla\n",
+    default => "veredicto: FALLA — la prueba no se sostiene\n",
+});
+
+exit(match ($verification['state']) {
+    OtsVerifier::CONFIRMED, OtsVerifier::PENDING => 0,
+    OtsVerifier::UNVERIFIED => 2,
+    default => 1,
+});

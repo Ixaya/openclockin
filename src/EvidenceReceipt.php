@@ -92,7 +92,7 @@ final class EvidenceReceipt
         if ($seal !== null && ! is_array($seal)) {
             throw new InvalidArgumentException('"seal" tiene que ser un objeto o null');
         }
-        foreach (['seal_refreshes', 'corrections'] as $key) {
+        foreach (['seal_refreshes', 'corrections', 'anchors'] as $key) {
             if (isset($decoded[$key]) && ! is_array($decoded[$key])) {
                 throw new InvalidArgumentException(sprintf('"%s" tiene que ser una lista', $key));
             }
@@ -154,7 +154,7 @@ final class EvidenceReceipt
             }
         }
 
-        if (($report['seal'] ?? null) === null) {
+        if (($report['seal'] ?? null) === null && self::listOf($report, 'anchors') === []) {
             return self::WITHOUT_WITNESS;
         }
 
@@ -181,6 +181,14 @@ final class EvidenceReceipt
 
         foreach (self::listOf($report, 'seal_refreshes') as $refresh) {
             if (($refresh['openssl'] ?? null) === 'skipped') {
+                return true;
+            }
+        }
+
+        // Un anclaje cuya prueba no se puede comprobar (falta la cabecera del bloque) deja el
+        // recibo en «sin verificar»: no se degrada a «verificado».
+        foreach (self::listOf($report, 'anchors') as $anchor) {
+            if (($anchor['state'] ?? null) === 'unverified') {
                 return true;
             }
         }

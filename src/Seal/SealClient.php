@@ -10,6 +10,7 @@ declare(strict_types=1);
 
 namespace OpenClockIn\Seal;
 
+use OpenClockIn\Anchor\SealLevel;
 use OpenClockIn\OpensslTimestamp;
 use OpenClockIn\SealRecord;
 use OpenClockIn\Timestamp\DigestAlgorithm;
@@ -49,6 +50,7 @@ final class SealClient implements SealingProvider
         private readonly ?OpensslTimestamp $verifier = null,
         private readonly ?string $providerCode = null,
         private readonly ?string $providerCaChain = null,
+        private readonly ?string $level = null,
     ) {
     }
 
@@ -73,6 +75,9 @@ final class SealClient implements SealingProvider
             new OpensslTimestamp(caFile: $caFile),
             'environment',
             is_string($chain) && str_contains($chain, 'BEGIN CERTIFICATE') ? $chain : null,
+            // El transporte de fixtures del demo es una TSA de pruebas y así se declara: una
+            // marca sellada con él no puede salir con nivel de constancia.
+            $config->transport()->isTestDouble() ? SealLevel::TEST : SealLevel::PSC_NOM151,
         );
     }
 
@@ -84,6 +89,21 @@ final class SealClient implements SealingProvider
     public function code(): string
     {
         return $this->providerCode ?? 'environment';
+    }
+
+    public function kind(): string
+    {
+        return self::KIND_RFC3161;
+    }
+
+    /**
+     * Un token RFC 3161 es una constancia de un tercero: `psc_nom151` si quien firma está
+     * acreditado, `test` si es una TSA de pruebas. La diferencia la sabe quien construye el
+     * cliente (el registro mira el entorno del proveedor); aquí sólo se guarda y se devuelve.
+     */
+    public function level(): string
+    {
+        return $this->level ?? SealLevel::PSC_NOM151;
     }
 
     public function policyOid(): ?string
@@ -210,6 +230,7 @@ final class SealClient implements SealingProvider
             tsaSubject: $tstInfo->tsaSubject(),
             providerCode: $this->code(),
             caChainPem: $this->providerCaChain,
+            level: $this->level(),
         );
 
         return SealOutcome::sealed($seal);

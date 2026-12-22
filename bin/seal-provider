@@ -34,6 +34,8 @@ require __DIR__ . '/../vendor/autoload.php';
 $list = true;
 $add = null;
 $activate = null;
+$activateAnchor = null;
+$confirm = '';
 $asJson = false;
 
 foreach (array_slice($argv, 1) as $argument) {
@@ -45,10 +47,16 @@ foreach (array_slice($argv, 1) as $argument) {
     } elseif (str_starts_with($argument, '--activate=')) {
         $activate = substr($argument, 11);
         $list = false;
+    } elseif (str_starts_with($argument, '--activate-anchor=')) {
+        $activateAnchor = substr($argument, 18);
+        $list = false;
+    } elseif (str_starts_with($argument, '--confirm=')) {
+        $confirm = substr($argument, 10);
     } elseif ($argument === '--json') {
         $asJson = true;
     } elseif ($argument === '--help' || $argument === '-h') {
-        fwrite(STDOUT, "uso: bin/seal-provider [--list] [--add=<fichero.json>] [--activate=<code>] [--json]\n");
+        fwrite(STDOUT, "uso: bin/seal-provider [--list] [--add=<fichero.json>] [--activate=<code>]\n");
+        fwrite(STDOUT, "                     [--activate-anchor=<code> --confirm=" . ProviderRegistry::ANCHOR_CONFIRMATION . "] [--json]\n");
         exit(0);
     } else {
         fwrite(STDERR, "argumento desconocido: {$argument}\n");
@@ -87,6 +95,13 @@ if ($add !== null) {
     }
 
     fwrite(STDOUT, 'registrado: ' . $code . " (no queda activo)\n");
+    $row = $registry->row($code);
+    if ($row !== null && $row['kind'] !== 'rfc3161') {
+        fwrite(STDOUT, "siguiente paso: activar el anclaje público con --activate-anchor=" . $code
+            . ' --confirm=' . ProviderRegistry::ANCHOR_CONFIRMATION . " (es irreversible; se publica la huella)\n");
+        exit(0);
+    }
+
     fwrite(STDOUT, "siguiente paso: probar su entorno de pruebas con bin/psc-conformance --provider=" . $code . "\n");
     exit(0);
 }
@@ -107,6 +122,20 @@ if ($activate !== null) {
     exit(0);
 }
 
+if ($activateAnchor !== null) {
+    try {
+        $registry->activatePublicAnchor($activateAnchor, $confirm);
+    } catch (ProviderRefused $e) {
+        fwrite(STDERR, 'rechazado: ' . $e->getMessage() . "\n");
+        exit(2);
+    }
+
+    fwrite(STDOUT, 'activo el anclaje público: ' . $activateAnchor . "\n");
+    fwrite(STDOUT, "recuerde: la huella de cada marca nueva quedará publicada y no se puede deshacer.\n");
+    fwrite(STDOUT, "y no es una constancia NOM-151: acredita existencia, no la emite un PSC.\n");
+    exit(0);
+}
+
 $rows = $registry->all();
 
 if ($asJson) {
@@ -124,18 +153,24 @@ fwrite(STDOUT, "proveedores de sellado\n");
 
 foreach ($rows as $row) {
     fwrite(STDOUT, sprintf(
-        "%s %-22s %-11s %s\n",
+        "%s %-22s %-11s %-16s %s\n",
         $row['active'] === true ? '*' : ' ',
         (string) $row['code'],
+        (string) $row['kind'],
         (string) $row['environment'],
         (string) $row['name'],
     ));
-    fwrite(STDOUT, sprintf("    razón social   %s\n", (string) $row['legal_name']));
+    fwrite(STDOUT, sprintf("    nivel          %s — %s\n", (string) $row['level'], \OpenClockIn\Anchor\SealLevel::label((string) $row['level'])));
+    if ($row['legal_name'] !== null) {
+        fwrite(STDOUT, sprintf("    razón social   %s\n", (string) $row['legal_name']));
+    }
     fwrite(STDOUT, sprintf(
         "    DOF            %s\n",
-        $row['dof_accredited_on'] === null
-            ? '— (no es un PSC acreditado: TSA de pruebas)'
-            : (string) $row['dof_accredited_on'],
+        match (true) {
+            $row['dof_accredited_on'] !== null => (string) $row['dof_accredited_on'],
+            $row['kind'] !== 'rfc3161' => '— (un anclaje público no es un PSC: no hay acreditación que declarar)',
+            default => '— (no es un PSC acreditado: TSA de pruebas)',
+        },
     ));
     fwrite(STDOUT, sprintf("    endpoint       %s\n", (string) $row['endpoint']));
     fwrite(STDOUT, sprintf(
@@ -148,6 +183,7 @@ foreach ($rows as $row) {
     fwrite(STDOUT, sprintf(
         "    conformidad    %s\n",
         match (true) {
+            $row['kind'] !== 'rfc3161' => 'no aplica (un anclaje público no tiene certificado que probar)',
             $row['conformance_ok'] === true => 'CONFORME el ' . (string) $row['conformance_tested_at'],
             $row['conformance_ok'] === false => 'FALLÓ el ' . (string) $row['conformance_tested_at'] . ' · ' . (string) $row['conformance_detail'],
             default => 'sin probar (no se puede activar en producción)',

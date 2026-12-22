@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace OpenClockIn;
 
+use OpenClockIn\Anchor\AnchorProof;
+use OpenClockIn\Anchor\MerkleProof;
+use OpenClockIn\Anchor\OtsProof;
+use OpenClockIn\Anchor\OtsVerifier;
+use OpenClockIn\Anchor\SealLevel;
 use OpenClockIn\Timestamp\TimestampException;
 use OpenClockIn\Timestamp\TstInfo;
 use PDO;
@@ -143,6 +148,10 @@ final class ChainVerifier
             $seal = $this->stampFields($sealDocument);
             $sealReport = $this->verifySeal($seal, $declaredHash, $checks);
 
+            // El nivel viaja con la constancia: un token de una TSA de pruebas no se presenta
+            // como constancia NOM-151, y el recibo tiene que poder decirlo años después.
+            $sealReport['level'] = $this->stringField($sealDocument, 'level');
+
             // El refrendo sella el token del sello (A.4.2.f), no la marca.
             foreach ($this->arrayField($document, 'seal_refreshes') as $refreshDocument) {
                 if (! is_array($refreshDocument)) {
@@ -150,6 +159,15 @@ final class ChainVerifier
                 }
                 $refreshes[] = $this->verifyRefresh($this->stampFields($refreshDocument), $seal['token_sha256_hex'], $checks);
             }
+        }
+
+        $anchorReports = [];
+        foreach ($this->arrayField($document, 'anchors') as $anchorDocument) {
+            if (! is_array($anchorDocument)) {
+                continue;
+            }
+
+            $anchorReports[] = $this->verifyAnchorDocument($anchorDocument, $declaredHash, $checks);
         }
 
         $correctionReport = null;
@@ -183,6 +201,7 @@ final class ChainVerifier
             'record_hash' => $declaredHash,
             'checks' => $checks,
             'seal' => $sealReport,
+            'anchors' => $anchorReports,
             'seal_refreshes' => $refreshes,
             'correction' => $correctionReport,
             'failures' => $failures,
@@ -190,6 +209,198 @@ final class ChainVerifier
         ];
     }
 
+    /**
+     * Verifica una prueba de anclaje público del recibo **sin base de datos y sin red**.
+     *
+     * Tres comprobaciones que no dependen de nadie y una que depende de la prueba:
+     *
+     *   · la huella anclada es la del documento (`ancla·huella`);
+     *   · la prueba es la que se guardó (`ancla·prueba`, su sha256);
+     *   · el nivel es `public_anchor` (`ancla·nivel`);
+     *   · y la prueba se sostiene: para OpenTimestamps se recalcula el camino hasta el bloque y
+     *     se comprueba su cabecera; para un registro de transparencia se recalcula la raíz del
+     *     árbol. Si falta la cabecera, el estado es «sin verificar» y así se dice.
+     *
+     * @param array<string, mixed> $anchor
+     * @param list<array<string, mixed>> $checks
+     *
+     * @return array<string, mixed>
+     */
+    private function verifyAnchorDocument(array $anchor, string $declaredHash, array &$checks): array
+    {
+        $level = $this->stringField($anchor, 'level');
+        $kind = $this->stringField($anchor, 'kind');
+        $state = $this->stringField($anchor, 'state');
+        $digest = strtolower($this->stringField($anchor, 'digest'));
+        $proofBase64 = $this->stringField($anchor, 'proof');
+        $proofSha = strtolower($this->stringField($anchor, 'proof_sha256'));
+        $attestedAt = $this->stringField($anchor, 'attested_at');
+
+        $proof = $proofBase64 === '' ? false : base64_decode($proofBase64, true);
+
+        $hashOk = $digest !== '' && hash_equals($declaredHash, $digest);
+        $checks[] = $this->check(
+            'ancla·huella',
+            $hashOk,
+            $hashOk
+                ? 'la prueba ancla la huella del documento (' . $digest . ')'
+                : sprintf('la prueba ancla «%s» y el documento dice «%s»', $digest, $declaredHash),
+        );
+
+        $proofOk = is_string($proof) && $proof !== '' && $proofSha !== ''
+            && hash_equals($proofSha, hash('sha256', $proof));
+        $checks[] = $this->check(
+            'ancla·prueba',
+            $proofOk,
+            $proofOk
+                ? 'la prueba es la que se guardó (sha256 ' . $proofSha . ')'
+                : 'la prueba no corresponde a su sha256 o no viene',
+        );
+
+        $levelOk = $level === SealLevel::PUBLIC_ANCHOR;
+        $checks[] = $this->check(
+            'ancla·nivel',
+            $levelOk,
+            $levelOk
+                ? SealLevel::statement(SealLevel::PUBLIC_ANCHOR)
+                : sprintf('un anclaje público declara el nivel public_anchor, y este dice «%s»', $level),
+        );
+
+        $report = [
+            'attested_at' => $attestedAt === '' ? null : $attestedAt,
+            'declared_state' => $state,
+            'detail' => '',
+            'kind' => $kind,
+            'level' => $level,
+            'provider_code' => $this->stringField($anchor, 'provider_code'),
+            'state' => $state,
+            'statement' => $this->stringField($anchor, 'statement'),
+            'uid' => $this->stringField($anchor, 'uid'),
+        ];
+
+        if (! $proofOk) {
+            $report['detail'] = 'prueba ilegible';
+
+            return $report;
+        }
+
+        if ($kind === 'opentimestamps') {
+            return $this->verifyOtsAnchor((string) $proof, $digest, $anchor, $report, $checks);
+        }
+
+        if ($kind === 'transparency_log') {
+            return $this->verifyLogAnchor((string) $proof, $digest, $report, $checks);
+        }
+
+        $checks[] = $this->check('ancla·prueba', false, 'tipo de anclaje desconocido: «' . $kind . '»');
+        $report['detail'] = 'tipo de anclaje desconocido';
+
+        return $report;
+    }
+
+    /**
+     * @param array<string, mixed> $anchor
+     * @param array<string, mixed> $report
+     * @param list<array<string, mixed>> $checks
+     *
+     * @return array<string, mixed>
+     */
+    private function verifyOtsAnchor(string $proofBytes, string $digest, array $anchor, array $report, array &$checks): array
+    {
+        try {
+            $proof = OtsProof::parse($proofBytes);
+        } catch (RuntimeException $e) {
+            $checks[] = $this->check('ancla·bloque', false, 'la prueba .ots no se puede leer: ' . $e->getMessage());
+            $report['detail'] = 'prueba .ots ilegible';
+
+            return $report;
+        }
+
+        // Las cabeceras de bloque viajan con la prueba: son lo que permite verificar sin red.
+        // Si no están, el verificador dice «sin verificar» y no se inventa nada.
+        $headers = [];
+        foreach ($this->arrayField($anchor, 'headers') as $height => $header) {
+            if (is_string($header) && $header !== '') {
+                $headers[(int) $height] = $header;
+            }
+        }
+
+        $verification = OtsVerifier::verify($proof, $digest, $headers);
+
+        foreach ($verification['checks'] as $check) {
+            if ($check['id'] === 'ancla·huella') {
+                continue;
+            }
+
+            // «Sin verificar» no es un fallo de la prueba: es que no hay con qué comprobarla (falta
+            // la cabecera). Se anota como comprobación pasada —nada se contradice— y el veredicto
+            // del recibo lo degrada a «sin verificar», nunca a «verificado».
+            $ok = $check['ok'] || $verification['state'] === OtsVerifier::UNVERIFIED;
+
+            $checks[] = $this->check((string) $check['id'], $ok, (string) $check['detail']);
+        }
+
+        $report['state'] = $verification['state'];
+        $report['attested_at'] = $verification['attested_at'] ?? $report['attested_at'];
+        $report['detail'] = implode(' · ', array_filter(array_map(
+            static fn (array $attestation): string => (string) ($attestation['detail'] ?? ''),
+            $verification['attestations'],
+        )));
+
+        return $report;
+    }
+
+    /**
+     * @param array<string, mixed> $report
+     * @param list<array<string, mixed>> $checks
+     *
+     * @return array<string, mixed>
+     */
+    private function verifyLogAnchor(string $proofJson, string $digest, array $report, array &$checks): array
+    {
+        $proof = json_decode($proofJson, true);
+        if (! is_array($proof) || ($proof['format'] ?? null) !== MerkleProof::FORMAT) {
+            $checks[] = $this->check('ancla·inclusión', false, 'la prueba del registro no declara el formato esperado');
+            $report['detail'] = 'prueba del registro ilegible';
+
+            return $report;
+        }
+
+        $leaf = (string) ($proof['leaf'] ?? '');
+        $path = is_array($proof['path'] ?? null) ? $proof['path'] : [];
+        $root = (string) ($proof['root'] ?? '');
+        $raw = preg_match('/^[0-9a-f]{64}$/', $leaf) === 1 ? (string) hex2bin($leaf) : '';
+
+        $inclusionOk = $raw !== '' && $root !== '' && MerkleProof::verify($raw, $path, $root);
+        $checks[] = $this->check(
+            'ancla·inclusión',
+            $inclusionOk,
+            $inclusionOk
+                ? sprintf(
+                    'la huella está incluida en la raíz %s del árbol (%d de %d)',
+                    $root,
+                    ((int) ($proof['index'] ?? 0)) + 1,
+                    (int) ($proof['size'] ?? 0),
+                )
+                : 'la prueba de inclusión no recalcula la raíz que declara el registro',
+        );
+
+        $sameLeaf = $digest !== '' && hash_equals($digest, $leaf);
+        $checks[] = $this->check(
+            'ancla·hoja',
+            $sameLeaf,
+            $sameLeaf ? 'la hoja del árbol es la huella del documento' : 'la hoja del árbol no es la huella del documento',
+        );
+
+        $signedAt = (string) ($proof['signed_at'] ?? '');
+        // Los estados de verificación son los mismos para cualquier anclaje: confirmado, pendiente,
+        // sin verificar o falla. Viven en el verificador de OpenTimestamps y se comparten.
+        $report['state'] = $inclusionOk && $sameLeaf ? OtsVerifier::CONFIRMED : OtsVerifier::FAILED;
+        $report['attested_at'] = $signedAt === '' ? $report['attested_at'] : $signedAt;
+        $report['detail'] = 'registro ' . (string) ($proof['log'] ?? '');
+
+        return $report;
+    }
     /**
      * Lo que el recibo enseña en claro tiene que ser lo que dice el documento que se hasheó:
      * uid, tipo, origen, instante, día de trabajo, persona y centro. Es la comprobación que

@@ -6,6 +6,7 @@ namespace OpenClockIn;
 
 use DateTimeImmutable;
 use InvalidArgumentException;
+use OpenClockIn\Anchor\SealLevel;
 
 /**
  * Constancia de tiempo ya emitida por el PSC, lista para guardarse.
@@ -25,6 +26,11 @@ final class SealRecord
         public readonly ?string $tsaSubject = null,
         public readonly ?string $providerCode = null,
         public readonly ?string $caChainPem = null,
+        /**
+         * Nivel de prueba que declara esta constancia: `psc_nom151` o `test`. Se copia con el
+         * sello porque un recibo se lee años después, cuando la configuración ya cambió.
+         */
+        public readonly ?string $level = null,
     ) {
         Uuid::assert($punchUid, 'seal.punch_uid');
         if ($tokenDer === '') {
@@ -47,6 +53,11 @@ final class SealRecord
         }
         if ($caChainPem !== null && $providerCode === null) {
             throw new InvalidArgumentException('Una cadena CA sin proveedor no dice de quién es');
+        }
+        if ($level !== null && ! in_array($level, [SealLevel::PSC_NOM151, SealLevel::TEST, SealLevel::SELF_SIGNED], true)) {
+            throw new InvalidArgumentException(
+                'El nivel de una constancia RFC 3161 sólo puede ser psc_nom151, test o self_signed; un anclaje público no se guarda en seal: ' . $level
+            );
         }
     }
 }

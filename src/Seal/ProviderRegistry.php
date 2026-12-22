@@ -10,6 +10,10 @@ declare(strict_types=1);
 
 namespace OpenClockIn\Seal;
 
+use OpenClockIn\Anchor\CalendarClient;
+use OpenClockIn\Anchor\OpenTimestampsProvider;
+use OpenClockIn\Anchor\SealLevel;
+use OpenClockIn\Anchor\TransparencyLogProvider;
 use OpenClockIn\OpensslTimestamp;
 use PDO;
 
@@ -47,6 +51,9 @@ final class ProviderRegistry
     public const ENVIRONMENT_TEST = 'test';
     public const ENVIRONMENT_PRODUCTION = 'production';
 
+    /** La palabra que hay que escribir para activar un anclaje público, y que no se adivina. */
+    public const ANCHOR_CONFIRMATION = 'PUBLICAR';
+
     private const CODE_SHAPE = '/^[a-z0-9][a-z0-9-]{1,63}$/';
     private const SECRET_REF_SHAPE = '/^[A-Z][A-Z0-9_]{2,63}$/';
     private const ENDPOINT_SHAPE = '#^https?://[^\s]+$#';
@@ -74,7 +81,7 @@ final class ProviderRegistry
     public function all(): array
     {
         $statement = $this->pdo->query(
-            'SELECT uid, code, psc_code, name, legal_name,
+            'SELECT uid, code, kind, psc_code, name, legal_name,
                     to_char(dof_accredited_on, \'YYYY-MM-DD\') AS dof_accredited_on,
                     environment, endpoint, policy_oid, auth_kind, auth_secret_ref,
                     timeout_seconds, active,
@@ -92,7 +99,7 @@ final class ProviderRegistry
     public function row(string $code): ?array
     {
         $statement = $this->pdo->prepare(
-            'SELECT uid, code, psc_code, name, legal_name,
+            'SELECT uid, code, kind, psc_code, name, legal_name,
                     to_char(dof_accredited_on, \'YYYY-MM-DD\') AS dof_accredited_on,
                     environment, endpoint, policy_oid, ca_chain_pem, auth_kind, auth_secret_ref,
                     timeout_seconds, active,
@@ -111,7 +118,7 @@ final class ProviderRegistry
     public function activeRow(): ?array
     {
         $statement = $this->pdo->query(
-            'SELECT uid, code, psc_code, name, legal_name,
+            'SELECT uid, code, kind, psc_code, name, legal_name,
                     to_char(dof_accredited_on, \'YYYY-MM-DD\') AS dof_accredited_on,
                     environment, endpoint, policy_oid, ca_chain_pem, auth_kind, auth_secret_ref,
                     timeout_seconds, active,
@@ -183,10 +190,29 @@ final class ProviderRegistry
         $auth = $this->authOf($row);
         $chain = self::stringOrNull($row['ca_chain_pem'] ?? null);
 
+        // De qué tipo es el proveedor manda en qué se construye. Un anclaje público no habla
+        // RFC 3161 y no tiene política ni cadena que pedirle; un PSC no se ancla.
+        $kind = (string) ($row['kind'] ?? SealingProvider::KIND_RFC3161);
+        $endpoint = (string) $row['endpoint'];
+        $timeout = (int) $row['timeout_seconds'];
+
+        if ($kind === SealingProvider::KIND_OPENTIMESTAMPS) {
+            return new OpenTimestampsProvider(
+                $code,
+                $endpoint,
+                new CalendarClient($timeout),
+                self::headerSource(),
+            );
+        }
+
+        if ($kind === SealingProvider::KIND_TRANSPARENCY_LOG) {
+            return new TransparencyLogProvider($code, $endpoint, new CalendarClient($timeout));
+        }
+
         return new SealClient(
             new HttpTransport(
-                (string) $row['endpoint'],
-                (int) $row['timeout_seconds'],
+                $endpoint,
+                $timeout,
                 null,
                 $auth['authorization'],
                 $auth['ssl'],
@@ -195,7 +221,20 @@ final class ProviderRegistry
             new OpensslTimestamp(caPem: $chain),
             $code,
             $chain,
+            // El nivel sale de aquí, no de un campo: un proveedor de pruebas no emite
+            // constancias aunque su endpoint conteste tokens.
+            $environment === self::ENVIRONMENT_PRODUCTION ? SealLevel::PSC_NOM151 : SealLevel::TEST,
         );
+    }
+
+    /** De dónde se traen las cabeceras de bloque al mejorar una prueba (nunca al verificar). */
+    public static function headerSource(): string
+    {
+        $configured = getenv('OPENCLOCKIN_OTS_HEADER_SOURCE');
+
+        return $configured === false || trim($configured) === ''
+            ? OpenTimestampsProvider::DEFAULT_HEADER_SOURCE
+            : trim($configured);
     }
 
     /**
@@ -214,16 +253,17 @@ final class ProviderRegistry
 
         $statement = $this->pdo->prepare(
             'INSERT INTO sealing_provider
-                 (code, psc_code, name, legal_name, dof_accredited_on, environment, endpoint,
+                 (code, kind, psc_code, name, legal_name, dof_accredited_on, environment, endpoint,
                   policy_oid, ca_chain_pem, ca_chain_sha256, auth_kind, auth_secret_ref, timeout_seconds)
              VALUES
-                 (:code, :psc_code, :name, :legal_name, :dof, :environment, :endpoint,
+                 (:code, :kind, :psc_code, :name, :legal_name, :dof, :environment, :endpoint,
                   :policy_oid, :ca_chain_pem, decode(:ca_chain_sha256, \'hex\'), :auth_kind, :auth_secret_ref, :timeout)'
         );
 
         try {
             $statement->execute([
                 ':code' => $row['code'],
+                ':kind' => $row['kind'],
                 ':psc_code' => $row['psc_code'],
                 ':name' => $row['name'],
                 ':legal_name' => $row['legal_name'],
@@ -265,6 +305,18 @@ final class ProviderRegistry
             throw new ProviderRefused('no hay ningún proveedor registrado con el código "' . $code . '"');
         }
 
+        // Un anclaje público no se activa por esta puerta: publicar la huella en una cadena es
+        // irreversible y exige que una persona lo confirme sabiendo eso. Se dice el camino.
+        if ((string) $row['kind'] !== SealingProvider::KIND_RFC3161) {
+            throw new ProviderRefused(sprintf(
+                'el proveedor "%s" es un anclaje público (kind=%s): no se activa desde aquí. Un anclaje en una '
+                . 'cadena o en un registro público no se puede deshacer, así que exige confirmación explícita: '
+                . 'use ProviderRegistry::activatePublicAnchor() (la pantalla /admin/anclaje)',
+                $code,
+                (string) $row['kind'],
+            ));
+        }
+
         if ((string) $row['environment'] === self::ENVIRONMENT_PRODUCTION) {
             // El trigger lo impone igual; aquí se explica ANTES de tocar nada y con el remedio.
             if (! $this->hasConformance((string) $row['psc_code'])) {
@@ -287,9 +339,12 @@ final class ProviderRegistry
 
         $this->pdo->beginTransaction();
         try {
+            // Sólo se desactiva el del mismo tipo: activar el PSC no apaga el anclaje público, que
+            // es justo la combinación que se quiere (defensa en profundidad).
             $this->pdo->prepare(
-                'UPDATE sealing_provider SET active = false, updated_at = now() WHERE active AND code <> :code'
-            )->execute([':code' => $code]);
+                'UPDATE sealing_provider SET active = false, updated_at = now()
+                  WHERE active AND code <> :code AND kind = :kind'
+            )->execute([':code' => $code, ':kind' => (string) $row['kind']]);
 
             $this->pdo->prepare(
                 'UPDATE sealing_provider SET active = true, updated_at = now() WHERE code = :code'
@@ -302,7 +357,143 @@ final class ProviderRegistry
             }
             throw $e;
         }
+
+        // Las marcas que ya estaban cerradas vuelven a la cola para este proveedor: si el cliente
+        // activa hoy el anclaje, las marcas de ayer también tienen derecho a su prueba.
+        $this->reopenJobsFor($code, (string) $row['kind']);
     }
+
+    /**
+     * Activa un anclaje público. Es la ÚNICA puerta, y exige que una persona escriba la
+     * confirmación: publicar la huella de una marca en una cadena o en un registro abierto no se
+     * puede deshacer, y una casilla premarcada en una pantalla no es una decisión.
+     *
+     * Lo que este método no hace y no puede hacer: saber si el administrador lo entendió. Lo que
+     * sí hace es no dejar el camino abierto a que se active sin querer —ni por la puerta del PSC,
+     * ni por SQL desde el producto— y decir en el error qué se está aceptando.
+     *
+     * @throws ProviderRefused
+     */
+    public function activatePublicAnchor(string $code, string $confirmation): void
+    {
+        $row = $this->row($code);
+        if ($row === null) {
+            throw new ProviderRefused('no hay ningún proveedor registrado con el código "' . $code . '"');
+        }
+
+        if ((string) $row['kind'] === SealingProvider::KIND_RFC3161) {
+            throw new ProviderRefused(sprintf(
+                '"%s" es un PSC (kind=rfc3161): no es un anclaje público. Actívelo con bin/seal-provider --activate=%s',
+                $code,
+                $code,
+            ));
+        }
+
+        if (trim($confirmation) !== self::ANCHOR_CONFIRMATION) {
+            throw new ProviderRefused(sprintf(
+                'para activar el anclaje público "%s" hay que escribir «%s»: la huella de cada marca quedará '
+                . 'publicada en %s y eso NO se puede deshacer. Además, un anclaje público acredita que el '
+                . 'documento existía; no es una constancia NOM-151.',
+                $code,
+                self::ANCHOR_CONFIRMATION,
+                (string) $row['endpoint'],
+            ));
+        }
+
+        if ((string) $row['environment'] !== self::ENVIRONMENT_PRODUCTION) {
+            throw new ProviderRefused(sprintf(
+                'el anclaje "%s" está registrado como entorno de pruebas: sus pruebas no sirven para marcas '
+                . 'reales y no se activa. Registre el mismo proveedor con --environment=production',
+                $code,
+            ));
+        }
+
+        $this->pdo->beginTransaction();
+        try {
+            $this->pdo->prepare(
+                'UPDATE sealing_provider SET active = false, updated_at = now()
+                  WHERE active AND code <> :code AND kind = :kind'
+            )->execute([':code' => $code, ':kind' => (string) $row['kind']]);
+
+            $this->pdo->prepare(
+                'UPDATE sealing_provider SET active = true, updated_at = now() WHERE code = :code'
+            )->execute([':code' => $code]);
+
+            $this->pdo->commit();
+        } catch (\Throwable $e) {
+            if ($this->pdo->inTransaction()) {
+                $this->pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        // Y las marcas que ya estaban cerradas vuelven a la cola para el anclaje: el cliente que
+        // activa hoy el anclaje público también quiere sus marcas de ayer.
+        $this->reopenJobsFor($code, (string) $row['kind']);
+    }
+
+    /**
+     * Devuelve a la cola los trabajos ya cerrados que no tienen prueba de este proveedor.
+     *
+     * Sin esto, activar un proveedor nuevo sólo afectaría a las marcas siguientes: las que ya se
+     * dieron por selladas no se volverían a mirar nunca. Se toca la cola (`seal_job`, que no es
+     * evidencia y se actualiza a propósito), no una sola marca.
+     */
+    private function reopenJobsFor(string $code, string $kind): void
+    {
+        $statement = $kind === SealingProvider::KIND_RFC3161
+            ? $this->pdo->prepare(
+                'UPDATE seal_job j
+                    SET state = \'pending\', sealed_at = NULL, permanent = false, next_attempt_at = now()
+                  WHERE j.state = \'sealed\'
+                    AND NOT EXISTS (SELECT 1 FROM seal s WHERE s.punch_uid = j.punch_uid)'
+            )
+            : $this->pdo->prepare(
+                'UPDATE seal_job j
+                    SET state = \'pending\', sealed_at = NULL, permanent = false, next_attempt_at = now()
+                  WHERE j.state = \'sealed\'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM anchor a WHERE a.punch_uid = j.punch_uid AND a.provider_code = :code
+                    )'
+            );
+
+        $statement->execute($kind === SealingProvider::KIND_RFC3161 ? [] : [':code' => $code]);
+    }
+
+    /**
+     * Los proveedores que van a intervenir en cada marca: el PSC activo (si lo hay) y los
+     * anclajes activos. Es la lista que recorre el worker: una marca puede acabar con varias
+     * pruebas de terceros distintos, y por eso el orden es estable (RFC 3161 primero).
+     *
+     * Nunca se activa nada aquí: si la lista vuelve vacía, la instancia no tiene pruebas y el
+     * producto lo dice en vez de inventarse una.
+     *
+     * @return list<SealingProvider>
+     *
+     * @throws TransportRefused
+     */
+    public function witnesses(): array
+    {
+        $rows = $this->pdo->query(
+            'SELECT uid, code, kind, psc_code, name, legal_name,
+                    to_char(dof_accredited_on, \'YYYY-MM-DD\') AS dof_accredited_on,
+                    environment, endpoint, policy_oid, ca_chain_pem, auth_kind, auth_secret_ref,
+                    timeout_seconds, active,
+                    ca_chain_pem IS NOT NULL AS has_ca_chain,
+                    NULL AS conformance_tested_at, NULL AS conformance_ok, NULL AS conformance_detail
+               FROM sealing_provider
+              WHERE active
+              ORDER BY CASE kind WHEN \'rfc3161\' THEN 0 ELSE 1 END, code'
+        )->fetchAll();
+
+        $witnesses = [];
+        foreach ($rows as $row) {
+            $witnesses[] = $this->provider(self::normaliseRow($row));
+        }
+
+        return $witnesses;
+    }
+
 
     /**
      * Guarda el resultado de una prueba de conformidad (lo que hace `bin/psc-conformance`).
@@ -365,11 +556,37 @@ final class ProviderRegistry
     private function validated(array $fields): array
     {
         $code = self::requiredString($fields, 'code');
-        $pscCode = self::requiredString($fields, 'psc_code', $code);
-        $name = self::requiredString($fields, 'name');
-        $legalName = self::requiredString($fields, 'legal_name');
 
-        foreach (['code' => $code, 'psc_code' => $pscCode] as $label => $value) {
+        $kind = self::stringOrNull($fields['kind'] ?? null) ?? SealingProvider::KIND_RFC3161;
+        if (! in_array($kind, [SealingProvider::KIND_RFC3161, SealingProvider::KIND_OPENTIMESTAMPS, SealingProvider::KIND_TRANSPARENCY_LOG], true)) {
+            throw new ProviderRefused(sprintf(
+                'kind inválido («%s»): rfc3161 (PSC acreditado), opentimestamps o transparency_log (anclajes públicos)',
+                $kind,
+            ));
+        }
+
+        $isPsc = $kind === SealingProvider::KIND_RFC3161;
+
+        // Un PSC tiene identidad de prestador; un anclaje público no la tiene y no puede
+        // inventarla. Se piden las dos cosas o ninguna, según el tipo.
+        $pscCode = $isPsc ? self::requiredString($fields, 'psc_code', $code) : null;
+        $legalName = $isPsc ? self::requiredString($fields, 'legal_name') : null;
+        $name = self::requiredString($fields, 'name');
+
+        if (! $isPsc) {
+            foreach (['psc_code', 'legal_name', 'dof_accredited_on'] as $forbidden) {
+                if (self::stringOrNull($fields[$forbidden] ?? null) !== null) {
+                    throw new ProviderRefused(sprintf(
+                        'un anclaje público (kind=%s) no es un PSC: no puede declarar «%s». Lo que acredita está '
+                        . 'en su nivel (public_anchor) y no lleva fecha de acreditación en el DOF',
+                        $kind,
+                        $forbidden,
+                    ));
+                }
+            }
+        }
+
+        foreach (['code' => $code] as $label => $value) {
             if (preg_match(self::CODE_SHAPE, $value) !== 1) {
                 throw new ProviderRefused(sprintf(
                     '%s inválido ("%s"): minúsculas, dígitos y guiones, empezando por letra o dígito',
@@ -377,6 +594,13 @@ final class ProviderRegistry
                     $value,
                 ));
             }
+        }
+
+        if ($pscCode !== null && preg_match(self::CODE_SHAPE, $pscCode) !== 1) {
+            throw new ProviderRefused(sprintf(
+                'psc_code inválido ("%s"): minúsculas, dígitos y guiones, empezando por letra o dígito',
+                $pscCode,
+            ));
         }
 
         $environment = self::stringOrNull($fields['environment'] ?? null) ?? self::ENVIRONMENT_TEST;
@@ -399,6 +623,12 @@ final class ProviderRegistry
         $policy = self::stringOrNull($fields['policy_oid'] ?? null);
         if ($policy !== null && preg_match(self::POLICY_OID_SHAPE, $policy) !== 1) {
             throw new ProviderRefused('policy_oid no es un OID válido: ' . $policy);
+        }
+
+        if (! $isPsc && $policy !== null) {
+            throw new ProviderRefused(
+                'un anclaje público no sella con política de PSC: no hay OID que pedirle a un calendario'
+            );
         }
 
         $authKind = self::stringOrNull($fields['auth_kind'] ?? null) ?? self::AUTH_NONE;
@@ -440,6 +670,12 @@ final class ProviderRegistry
             );
         }
 
+        if (! $isPsc && $chain !== null) {
+            throw new ProviderRefused(
+                'un anclaje público no se verifica con una cadena de certificados: su prueba son hashes, no una firma X.509'
+            );
+        }
+
         $timeout = $fields['timeout_seconds'] ?? 10;
         $timeout = is_numeric($timeout) ? (int) $timeout : 0;
         if ($timeout < 1 || $timeout > 120) {
@@ -453,6 +689,7 @@ final class ProviderRegistry
 
         return [
             'code' => $code,
+            'kind' => $kind,
             'psc_code' => $pscCode,
             'name' => $name,
             'legal_name' => $legalName,
@@ -563,6 +800,8 @@ final class ProviderRegistry
     private static function normaliseRow(array $row): array
     {
         $row['timeout_seconds'] = (int) $row['timeout_seconds'];
+        $row['kind'] = (string) ($row['kind'] ?? SealingProvider::KIND_RFC3161);
+        $row['level'] = self::levelOf($row);
         $row['active'] = self::asBool($row['active'] ?? false);
         $row['has_ca_chain'] = self::asBool($row['has_ca_chain'] ?? false);
         $row['conformance_ok'] = ($row['conformance_ok'] ?? null) === null
@@ -570,6 +809,25 @@ final class ProviderRegistry
             : self::asBool($row['conformance_ok']);
 
         return $row;
+    }
+
+    /**
+     * El nivel que produce una fila. Es una función del TIPO y del ENTORNO, no una columna: así
+     * nadie puede escribir «psc_nom151» en un anclaje público ni al revés, ni por SQL.
+     *
+     * @param array<string, mixed> $row
+     */
+    public static function levelOf(array $row): string
+    {
+        $kind = (string) ($row['kind'] ?? SealingProvider::KIND_RFC3161);
+
+        if ($kind !== SealingProvider::KIND_RFC3161) {
+            return SealLevel::PUBLIC_ANCHOR;
+        }
+
+        return (string) ($row['environment'] ?? self::ENVIRONMENT_TEST) === self::ENVIRONMENT_PRODUCTION
+            ? SealLevel::PSC_NOM151
+            : SealLevel::TEST;
     }
 
     private static function asBool(mixed $value): bool
