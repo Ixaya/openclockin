@@ -19,7 +19,13 @@ export default defineNuxtConfig({
   // `NUXT_PUBLIC_DEMO_CENTRO`.
   runtimeConfig: {
     public: {
-      demoCentro: process.env.OPENCLOCKIN_DEMO_CENTRO ?? 'DEMO-01'
+      demoCentro: process.env.OPENCLOCKIN_DEMO_CENTRO ?? 'DEMO-01',
+
+      // AGPL-3.0 §13: quien usa este servicio por red tiene que poder pedir el código que
+      // corre. El valor de origen es el repositorio público; quien instala apunta a SU copia
+      // con `NUXT_PUBLIC_SOURCE_URL` sin recompilar. La clave tiene que estar declarada aquí:
+      // Nuxt sólo reapunta las claves declaradas, y sin ella el enlace se sirve sin `href`.
+      sourceUrl: 'https://github.com/Ixaya/openclockin'
     }
   },
 

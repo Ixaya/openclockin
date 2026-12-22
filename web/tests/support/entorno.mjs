@@ -13,6 +13,7 @@
  *   OPENCLOCKIN_NUXT_PORT / OPENCLOCKIN_PHP_PORT  puertos fijos, si hacen falta
  */
 import { execFileSync, spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { setTimeout as esperar } from 'node:timers/promises'
@@ -78,6 +79,48 @@ export async function esperarPuerto(url, intentos = 120) {
 
 function puertoLibre(desde) {
   return desde + (process.pid % 40)
+}
+
+/**
+ * Levanta SÓLO la interfaz compilada (Nuxt), sin PostgreSQL ni el API PHP.
+ *
+ * Es para lo que se decide en el HTML de la cáscara —la franja del marco, el separador, el pie
+ * con el enlace de la AGPL—, que el servidor renderiza aunque el API no conteste. Lo que
+ * dependa del libro o de la sesión tiene que usar `levantar()`.
+ *
+ * Precondición: `npm run build` en `web/` (lanza el `.output/server/index.mjs` ya construido).
+ * `entorno` son variables extra para el proceso de Nuxt (por ejemplo, reapuntar una clave
+ * pública). Devuelve `{ base, cerrar }`.
+ */
+export async function levantarInterfaz({ puerto, entorno: extra = {} } = {}) {
+  if (!existsSync(path.join(WEB, '.output/server/index.mjs'))) {
+    throw new Error('falta el build de la interfaz: `npm run build` en web/ antes de esta suite')
+  }
+
+  const puertoNuxt = Number(puerto || process.env.OPENCLOCKIN_NUXT_PORT || puertoLibre(3131))
+  const base = `http://127.0.0.1:${puertoNuxt}`
+  const nuxt = spawn(process.execPath, ['.output/server/index.mjs'], {
+    cwd: WEB,
+    env: { ...process.env, ...extra, PORT: String(puertoNuxt) },
+    stdio: 'ignore'
+  })
+
+  let cerrado = false
+  const cerrar = () => {
+    if (cerrado) return
+    cerrado = true
+    nuxt.kill()
+  }
+
+  try {
+    // La portada no consulta el API: si contesta, el servidor está en pie.
+    await esperarPuerto(`${base}/`)
+  } catch (fallo) {
+    cerrar()
+    throw fallo
+  }
+
+  return { base, cerrar }
 }
 
 /**
