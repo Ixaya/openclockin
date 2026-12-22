@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenClockIn\Http;
 
 use OpenClockIn\Actor;
+use OpenClockIn\Anchor\SealLevel;
 use OpenClockIn\Informe;
 use OpenClockIn\TipoMarca;
 use OpenClockIn\Uuid;
@@ -40,6 +41,8 @@ final class Views
         'hora' => 'La hora corregida no es válida: usa HH:MM en formato de 24 horas.',
         'dia' => 'El día de trabajo no es válido: usa el calendario (AAAA-MM-DD).',
         'corregida' => 'Corrección registrada: la marca original no se tocó y queda la nueva con su autor y su motivo.',
+        'activado' => 'Anclaje público activado. Sólo se publica la huella de cada marca nueva, y ya no se puede deshacer.',
+        'confirmacion' => 'Para activar un anclaje público hay que confirmarlo por escrito: es irreversible.',
     ];
 
     private const TIPOS = [
@@ -400,6 +403,94 @@ final class Views
     }
 
     /**
+     * La pantalla del anclaje público.
+     *
+     * Dice tres cosas y en este orden, porque el orden importa: qué es un anclaje público (y qué
+     * **no** es), que publicar una huella no se puede deshacer, y qué hay contratado hoy. La
+     * confirmación es escribir la palabra, no marcar una casilla: una casilla premarcada no es
+     * una decisión y esto no tiene vuelta atrás.
+     *
+     * Ninguna frase de esta pantalla llama «certificado», «cumplimiento» ni «NOM-151» a un
+     * anclaje; la única mención a NOM-151 es la que dice que **no** lo es, y los textos de cada
+     * nivel salen de `SealLevel` (pendientes de la redacción de `compliance`).
+     *
+     * @param list<array<string, mixed>> $providers
+     * @param array{pending: int, confirmed: int, punches: int} $anchors
+     */
+    public static function anchors(
+        Actor $actor,
+        array $providers,
+        array $anchors,
+        string $csrf,
+        string $error = '',
+        string $motivo = '',
+    ): string {
+        $rows = '';
+        $form = '';
+
+        foreach ($providers as $provider) {
+            if ((string) $provider['kind'] === 'rfc3161') {
+                continue;
+            }
+
+            $rows .= '<tr>'
+                . '<td>' . self::e((string) $provider['code']) . '</td>'
+                . '<td>' . self::e((string) $provider['kind']) . '</td>'
+                . '<td>' . self::e(SealLevel::label((string) $provider['level'])) . '</td>'
+                . '<td>' . self::e((string) $provider['endpoint']) . '</td>'
+                . '<td>' . ($provider['active'] === true ? 'activo' : 'sin activar') . '</td>'
+                . '</tr>';
+
+            if ($provider['active'] === true) {
+                continue;
+            }
+
+            $form .= '<h2>Activar ' . self::e((string) $provider['code']) . '</h2>'
+                . '<div class="aviso-irreversible">'
+                . '<p><strong>Esto no se puede deshacer.</strong> El registro público es irreversible: '
+                . 'a partir de la activación, la huella SHA-256 de cada marca nueva se enviará a '
+                . self::e((string) $provider['endpoint']) . ' y quedará publicada allí para siempre. '
+                . 'No se puede borrar, ni despublicar, ni pedir que la olviden.</p>'
+                . '<p>Sólo viaja la huella. <strong>Nunca</strong> el contenido del documento, el nombre de la '
+                . 'persona ni su código de trabajador: el formato de la prueba no tiene dónde llevarlos.</p>'
+                . '<p>Y no es una constancia NOM-151. '
+                . self::e(SealLevel::statement(SealLevel::PUBLIC_ANCHOR)) . '</p>'
+                . '</div>'
+                . '<form method="post" action="/admin/anclaje">' . self::csrf($csrf)
+                . '<input type="hidden" name="proveedor" value="' . self::e((string) $provider['code']) . '">'
+                . '<p><label for="confirmar-' . self::e((string) $provider['code']) . '">'
+                . 'Escriba «' . self::e(\OpenClockIn\Seal\ProviderRegistry::ANCHOR_CONFIRMATION) . '» para confirmar</label>'
+                . '<input id="confirmar-' . self::e((string) $provider['code']) . '" name="confirmacion" '
+                . 'required autocomplete="off" placeholder="' . self::e(\OpenClockIn\Seal\ProviderRegistry::ANCHOR_CONFIRMATION) . '"></p>'
+                . '<p><label><input type="checkbox" name="entiendo" value="1" required> '
+                . 'Entiendo que la huella quedará publicada y que no se puede deshacer</label></p>'
+                . '<button type="submit">Activar anclaje público</button></form>';
+        }
+
+        $catalogo = '';
+        foreach (SealLevel::catalogue() as $line) {
+            $catalogo .= '<li>' . self::e($line) . '</li>';
+        }
+
+        $content = '<section><h1>Anclaje público</h1>' . self::aviso($error, $motivo)
+            . '<p class="nota">Un anclaje público acredita que el documento existía en un instante y que no ha '
+            . 'cambiado desde entonces. No lo emite un prestador de servicios de certificación acreditado, así que '
+            . '<strong>no sustituye a la constancia de conservación</strong>: sirve como evidencia adicional y para '
+            . 'quien no contrate un PSC, diciendo siempre qué nivel de prueba tiene.</p>'
+            . '<h2>Lo que hay hoy</h2>'
+            . '<p>Anclajes guardados: <strong>' . (int) $anchors['punches'] . '</strong> marcas con prueba · '
+            . '<strong>' . (int) $anchors['confirmed'] . '</strong> confirmadas · '
+            . '<strong>' . (int) $anchors['pending'] . '</strong> pendientes de bloque.</p>'
+            . ($rows === '' ? '<p>No hay ningún anclaje público registrado.</p>'
+                : '<table><thead><tr><th>Código</th><th>Tipo</th><th>Nivel</th><th>Destino</th><th>Estado</th></tr></thead>'
+                    . '<tbody>' . $rows . '</tbody></table>')
+            . ($form === '' ? '' : $form)
+            . '<h2>Los niveles, para que no se confundan</h2><ul>' . $catalogo . '</ul>'
+            . '</section>';
+
+        return self::layout('Anclaje público', $content, $actor, $csrf);
+    }
+    /**
      * El informe de horas del periodo, con sus incidencias.
      *
      * Los números vienen ya calculados del dominio (`Informe`): la plantilla no suma nada y
@@ -574,12 +665,40 @@ final class Views
                 . '<td>' . self::e(self::TIPOS[$punch['kind']] ?? $punch['kind']) . '</td>'
                 . '<td>' . self::e($punch['worker_code']) . '</td>'
                 . '<td>' . self::e($punch['origin']) . '</td>'
-                . '<td>' . ($punch['sealed'] ? 'con constancia de tiempo' : 'en cola de sellado') . '</td>'
+                . '<td>' . self::e(self::nivelDeMarca($punch)) . '</td>'
                 . '</tr>';
         }
 
-        return '<table><thead><tr><th>Instante (UTC)</th><th>Marca</th><th>Trabajador</th><th>Origen</th><th>Constancia</th></tr></thead>'
+        return '<table><thead><tr><th>Instante (UTC)</th><th>Marca</th><th>Trabajador</th><th>Origen</th><th>Nivel de prueba</th></tr></thead>'
             . '<tbody>' . $rows . '</tbody></table>';
+    }
+
+    /**
+     * Qué nivel de prueba tiene una marca, en una frase corta. **Nunca «sellada» a secas**: un
+     * token de un PSC acreditado, un sello de pruebas y un anclaje público en una cadena no
+     * acreditan lo mismo, y la pantalla no puede hacerlos parecer iguales.
+     *
+     * Una marca puede tener varias pruebas (un PSC y un anclaje), así que se listan todas.
+     *
+     * @param array<string, mixed> $punch
+     */
+    private static function nivelDeMarca(array $punch): string
+    {
+        $parts = [];
+
+        $level = $punch['seal_level'] ?? null;
+        if (is_string($level) && $level !== '') {
+            $parts[] = SealLevel::label($level);
+        }
+
+        $anchor = $punch['anchor_state'] ?? null;
+        if ($anchor === 'confirmed') {
+            $parts[] = SealLevel::label(SealLevel::PUBLIC_ANCHOR) . ' (confirmado)';
+        } elseif ($anchor === 'pending') {
+            $parts[] = SealLevel::label(SealLevel::PUBLIC_ANCHOR) . ' (pendiente de bloque)';
+        }
+
+        return $parts === [] ? 'en cola de sellado' : implode(' · ', $parts);
     }
 
     private static function aviso(string $error, string $motivo = ''): string

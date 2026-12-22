@@ -6,6 +6,7 @@ namespace OpenClockIn\Http;
 
 use InvalidArgumentException;
 use OpenClockIn\AccessDenied;
+use OpenClockIn\Anchor\AnchorStore;
 use OpenClockIn\Actor;
 use OpenClockIn\Auth;
 use OpenClockIn\Correccion;
@@ -19,7 +20,9 @@ use OpenClockIn\Ledger;
 use OpenClockIn\LoginRejected;
 use OpenClockIn\PunchReader;
 use OpenClockIn\Role;
+use OpenClockIn\Seal\ProviderRefused;
 use OpenClockIn\Seal\ProviderRegistry;
+use OpenClockIn\Seal\SealingProvider;
 use OpenClockIn\Seal\SealQueue;
 use OpenClockIn\Session;
 use OpenClockIn\Staff;
@@ -109,6 +112,8 @@ final class App
             $siteMatch => $this->toggleSite($request, $session, rawurldecode($siteAction[1]), $siteAction[2] === 'activar'),
             $passwordMatch => $this->resetPassword($request, $session, rawurldecode($passwordAction[1])),
             $receiptMatch => $this->receipt($session, rawurldecode($receiptAction[1])),
+            $path === '/admin/anclaje' && $method === 'POST' => $this->activateAnchor($request, $session),
+            $path === '/admin/anclaje' => $this->anchorsScreen($request, $session),
             $path === '/salir' || $path === '/api/estado' || $path === '/informe' || $path === '/informe.csv'
                 || str_starts_with($path, '/admin/') || str_starts_with($path, '/recibos/') => Response::html(
                 Views::message('Método no permitido', 'Esa dirección no acepta ese método.'),
@@ -161,6 +166,18 @@ final class App
             }
 
             $sealing['queue'] = (new SealQueue($this->pdo))->summary();
+
+            // Los anclajes públicos van aparte del sello a propósito: no son constancias y no se
+            // suman a la cuenta de «selladas». Un pendiente de bloque es normal, no un fallo.
+            $sealing['anchors'] = (new AnchorStore($this->pdo))->summary();
+            $sealing['anchor_providers'] = array_values(array_map(
+                static fn (SealingProvider $witness): array => [
+                    'code' => $witness->code(),
+                    'kind' => $witness->kind(),
+                    'level' => $witness->level(),
+                ],
+                array_filter($registry->witnesses(), static fn (SealingProvider $witness): bool => $witness->kind() !== SealingProvider::KIND_RFC3161),
+            ));
         } catch (Throwable $e) {
             $sealing['error'] = $e->getMessage();
         }
@@ -580,6 +597,61 @@ final class App
         return Response::redirect('/admin/trabajadores?error=alta');
     }
 
+    /**
+     * `GET /admin/anclaje`: la pantalla del anclaje público, con la advertencia y la confirmación.
+     */
+    private function anchorsScreen(Request $request, Session $session): Response
+    {
+        $actor = $this->requireAdmin($session);
+        if ($actor === null) {
+            return $this->sessionExpired();
+        }
+
+        return Response::html(Views::anchors(
+            $actor,
+            ProviderRegistry::fromEnvironment($this->pdo)->all(),
+            (new AnchorStore($this->pdo))->summary(),
+            $session->csrfToken(),
+            $request->query('error'),
+            $request->query('motivo'),
+        ));
+    }
+
+    /**
+     * `POST /admin/anclaje`: activa un anclaje público.
+     *
+     * Tres puertas antes de tocar nada, y las tres son necesarias: sesión de administrador, token
+     * del formulario y la confirmación escrita. La casilla sola no basta —una casilla premarcada
+     * no es una decisión— y por eso se exige la palabra, que es lo que llega también por la línea
+     * de órdenes (`bin/seal-provider --activate-anchor=… --confirm=PUBLICAR`).
+     *
+     * El producto nunca activa un anclaje por su cuenta: esta ruta es la única que lo hace, y lo
+     * hace porque alguien lo pidió por escrito.
+     */
+    private function activateAnchor(Request $request, Session $session): Response
+    {
+        $actor = $this->requireAdmin($session);
+        if ($actor === null) {
+            return $this->sessionExpired();
+        }
+        if (! $session->csrfIsValid($request->post('_csrf'))) {
+            return Response::redirect('/admin/anclaje?error=csrf');
+        }
+        if ($request->post('entiendo') !== '1') {
+            return Response::redirect('/admin/anclaje?error=confirmacion');
+        }
+
+        try {
+            ProviderRegistry::fromEnvironment($this->pdo)->activatePublicAnchor(
+                $request->post('proveedor'),
+                $request->post('confirmacion'),
+            );
+        } catch (ProviderRefused $e) {
+            return Response::redirect('/admin/anclaje?error=datos&motivo=' . rawurlencode($e->getMessage()));
+        }
+
+        return Response::redirect('/admin/anclaje?error=activado');
+    }
     private function createSite(Request $request, Session $session): Response
     {
         $actor = $this->requireAdmin($session);
