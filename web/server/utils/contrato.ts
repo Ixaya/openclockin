@@ -16,7 +16,7 @@ export const TIPOS = [
 ] as const
 
 export type TipoMarca = (typeof TIPOS)[number]
-export type Origen = 'web' | 'terminal'
+export type Origen = 'web' | 'terminal' | 'api'
 export type EstadoSello = 'sellada' | 'en_cola'
 
 export interface Sello {
@@ -37,6 +37,12 @@ export interface Marca {
   /** Instante del servidor, ISO 8601 en UTC. */
   servidorUtc: string
   origen: Origen
+  /** Capturada sin red en un terminal o en un fichero y incorporada después. */
+  alternativa?: boolean
+  /** Desvío declarado del reloj del terminal, en segundos (sólo marca alterna). */
+  desvioRelojSegundos?: number | null
+  /** Cuándo entró al libro (sólo marca alterna). */
+  incorporadoEn?: string | null
   /** SHA-256 del documento canónico v1, tal como lo calculó el libro. */
   hash: string
   sello: Sello

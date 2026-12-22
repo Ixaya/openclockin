@@ -26,7 +26,12 @@ const tieneCorreccion = computed(() => props.correcciones.length > 0)
     </span>
 
     <span class="marca-fila__meta">
-      <span>{{ marca.origen === 'terminal' ? 'terminal' : 'web' }}</span>
+      <span>{{ marca.origen === 'terminal' ? 'terminal' : marca.origen === 'api' ? 'API' : 'web' }}</span>
+      <span v-if="marca.alternativa" class="marca-fila__alternativa">
+        alternativa<template v-if="marca.desvioRelojSegundos">
+          · reloj {{ marca.desvioRelojSegundos > 0 ? '+' : '' }}{{ marca.desvioRelojSegundos }} s</template
+        >
+      </span>
       <span class="mono" :title="marca.hash">{{ huellaCorta(marca.hash) }}</span>
     </span>
 

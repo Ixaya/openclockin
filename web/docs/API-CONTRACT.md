@@ -15,7 +15,7 @@ libro para que se note el día que se separen.
 
 ```ts
 type TipoMarca = 'entrada' | 'salida' | 'comida_inicio' | 'comida_fin' | 'pausa_inicio' | 'pausa_fin'
-type Origen    = 'web' | 'terminal'
+type Origen    = 'web' | 'terminal' | 'api'
 type EstadoSello = 'sellada' | 'en_cola'
 
 interface Marca {
@@ -24,6 +24,9 @@ interface Marca {
   etiqueta: string            // "salida", "fin de comida"… (lo pinta la interfaz)
   servidorUtc: string         // ISO 8601 en UTC: la hora que manda
   origen: Origen
+  alternativa: boolean        // capturada sin red o en fichero y incorporada después
+  desvioRelojSegundos: number | null // desvío declarado del reloj del terminal (sólo alterna)
+  incorporadoEn: string | null       // cuándo entró al libro (sólo alterna)
   hash: string                // SHA-256 hex del documento canónico v1 (§Reglas.3)
   sello: {
     estado: EstadoSello

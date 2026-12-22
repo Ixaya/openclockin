@@ -175,6 +175,7 @@ final class Views
             $content .= '<h2>Administración</h2><ul>'
                 . '<li><a href="/admin/trabajadores">Personas</a> — alta, desactivación y contraseñas.</li>'
                 . '<li><a href="/admin/centros">Centros de trabajo</a> — alta y desactivación.</li>'
+                . '<li><a href="/admin/alternativas">Registro alternativo</a> — marcas capturadas sin red o en fichero, con su desvío de reloj.</li>'
                 . '</ul>';
         }
 
@@ -268,7 +269,7 @@ final class Views
                 . '<td>' . self::e($punch['occurred_local'])
                 . '<br><span class="nota">' . self::e($punch['occurred_at']) . '</span></td>'
                 . '<td>' . self::e(TipoMarca::etiqueta($punch['tipo'])) . '</td>'
-                . '<td>' . self::e($punch['origin']) . '</td>'
+                . '<td>' . self::e(self::origenDeMarca($punch)) . '</td>'
                 . '<td>' . ($punch['corrected'] ? 'corregida' : 'vigente')
                 . ($punch['supersedes'] === null
                     ? ''
@@ -400,6 +401,52 @@ final class Views
             . '</section>';
 
         return self::layout('Centros', $content, $actor, $csrf);
+    }
+
+    /**
+     * Bandeja del registro alternativo: lo que se capturó sin red y lo que ya entró al libro.
+     *
+     * Una marca alterna no se pinta como una en línea: lleva su estado, su desvío de reloj y
+     * su hora de incorporación. Lo pendiente sale arriba para que nadie lo pierda de vista.
+     *
+     * @param list<array<string, mixed>> $eventos
+     * @param array{pendientes: int, incorporadas: int} $resumen
+     */
+    public static function alternativas(Actor $actor, array $eventos, array $resumen, string $csrf): string
+    {
+        $filas = '';
+        foreach ($eventos as $evento) {
+            $desvio = (int) ($evento['clock_offset_seconds'] ?? 0);
+            $filas .= '<tr>'
+                . '<td>' . (($evento['pendiente'] ?? false) ? '<strong>pendiente</strong>' : 'incorporada') . '</td>'
+                . '<td>' . self::e((string) $evento['worker_code']) . '</td>'
+                . '<td>' . self::e((string) $evento['site_code']) . '</td>'
+                . '<td>' . self::e(self::TIPOS[$evento['kind']] ?? (string) $evento['kind']) . '</td>'
+                . '<td>' . self::e((string) $evento['occurred_at']) . '</td>'
+                . '<td>' . self::e((string) $evento['captured_at']) . '</td>'
+                . '<td>' . self::e(sprintf('%+d s', $desvio)) . '</td>'
+                . '<td>' . self::e($evento['incorporated_at'] === null ? '—' : (string) $evento['incorporated_at']) . '</td>'
+                . '<td>' . self::e((string) $evento['source'] . ' · ' . (string) $evento['terminal_code']) . '</td>'
+                . '</tr>';
+        }
+
+        $content = '<section><h1>Registro alternativo</h1>'
+            . '<p class="nota">Marcas capturadas sin red en un terminal o en un fichero de contingencia. '
+            . 'Se incorporan al libro conservando su hora original; la hora de incorporación y el desvío '
+            . 'declarado del reloj quedan a la vista. Un evento repetido no crea otra marca.</p>'
+            . '<p class="nota">Pendientes: <strong>' . (int) ($resumen['pendientes'] ?? 0)
+            . '</strong> · incorporadas: <strong>' . (int) ($resumen['incorporadas'] ?? 0) . '</strong></p>'
+            . ($eventos === []
+                ? '<p class="nota">Todavía no hay eventos alternativos en esta instalación.</p>'
+                : '<table><thead><tr><th>Estado</th><th>Persona</th><th>Centro</th><th>Marca</th>'
+                    . '<th>Hora original (UTC)</th><th>Capturada (UTC)</th><th>Desvío del reloj</th>'
+                    . '<th>Incorporada (UTC)</th><th>Fuente · terminal</th></tr></thead><tbody>'
+                    . $filas . '</tbody></table>')
+            . '<p class="nota">El documento de la Disposición Cuarta (<a href="/registro.csv">CSV</a> · '
+            . '<a href="/registro.json">JSON</a>) declara en cada fila si el registro fue alternativo.</p>'
+            . '</section>';
+
+        return self::layout('Registro alternativo', $content, $actor, $csrf);
     }
 
     /**
@@ -595,6 +642,11 @@ final class Views
 
         $content .= '<p><a href="' . self::e(self::urlInforme('/informe.csv', $filtros))
             . '">Descargar el CSV del periodo</a> · separador «;», decimales con coma, UTF-8.</p>'
+            . '<p><a href="' . self::e(self::urlInforme('/registro.csv', $filtros))
+            . '">Documento de la Disposición Cuarta (CSV)</a> · <a href="'
+            . self::e(self::urlInforme('/registro.json', $filtros))
+            . '">JSON</a> — una fila por marca, con <code>origen_registro</code> '
+            . '(<code>en_linea</code> / <code>alternativo</code>) y el desvío de reloj cuando lo hubo.</p>'
             . '<p class="nota">El informe muestra tiempo trabajado e incidencias. No clasifica horas extra. '
             . 'Un día sin marca es un día del calendario sin ninguna marca vigente: la v1 no conoce el '
             . 'calendario laboral de la empresa, así que los descansos también aparecen.</p>'
@@ -664,13 +716,32 @@ final class Views
                 . '<td>' . self::e($punch['occurred_at']) . '</td>'
                 . '<td>' . self::e(self::TIPOS[$punch['kind']] ?? $punch['kind']) . '</td>'
                 . '<td>' . self::e($punch['worker_code']) . '</td>'
-                . '<td>' . self::e($punch['origin']) . '</td>'
+                . '<td>' . self::e(self::origenDeMarca($punch)) . '</td>'
                 . '<td>' . self::e(self::nivelDeMarca($punch)) . '</td>'
                 . '</tr>';
         }
 
         return '<table><thead><tr><th>Instante (UTC)</th><th>Marca</th><th>Trabajador</th><th>Origen</th><th>Nivel de prueba</th></tr></thead>'
             . '<tbody>' . $rows . '</tbody></table>';
+    }
+
+    /**
+     * El origen de una marca en una frase: `terminal · alternativa (+600 s)` cuando se
+     * capturó sin red. La hora original no se toca; lo que se añade es la procedencia.
+     *
+     * @param array<string, mixed> $punch
+     */
+    private static function origenDeMarca(array $punch): string
+    {
+        $origen = (string) ($punch['origin'] ?? '');
+        if (($punch['alternative'] ?? false) !== true) {
+            return $origen;
+        }
+
+        $desvio = $punch['clock_offset_seconds'] ?? null;
+
+        return $origen . ' · alternativa'
+            . (is_int($desvio) && $desvio !== 0 ? sprintf(' (%+d s de reloj)', $desvio) : '');
     }
 
     /**

@@ -257,6 +257,11 @@ final class Ledger
         // Van con su nivel y su frase, para que el recibo no pueda decir «sellada» a secas.
         $anchors = (new AnchorStore($this->pdo))->latestForPunch($punchUid);
 
+        // Si la marca se capturó sin red, el recibo lo declara: hora original, desvío del
+        // reloj y hora de incorporación. Un registro alternativo no se presenta como uno en
+        // línea ni aunque su hash y su sello sean igual de válidos.
+        $alternative = (new Alternativa($this->pdo))->deMarca($punchUid);
+
         $document = [
             'attests' => EvidenceReceipt::ATTESTED,
             'canon' => $formatVersion,
@@ -323,6 +328,18 @@ final class Ledger
                 'uid' => $c['uid'],
             ], $corrections),
         ];
+
+        if ($alternative !== null) {
+            $document['record']['alternative'] = [
+                'captured_at' => $alternative['captured_at'],
+                'clock_offset_seconds' => $alternative['clock_offset_seconds'],
+                'clock_reference_at' => $alternative['clock_reference_at'],
+                'event_uid' => $alternative['event_uid'],
+                'incorporated_at' => $alternative['incorporated_at'],
+                'source' => $alternative['source'],
+                'terminal_code' => $alternative['terminal_code'],
+            ];
+        }
 
         $canonical = CanonicalJson::encode($document);
         $bundleUid = Uuid::v4();

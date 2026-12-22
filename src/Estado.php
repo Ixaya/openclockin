@@ -52,12 +52,16 @@ final class Estado
                to_char(s.gen_time AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS sello_utc,
                coalesce(j.attempts, 0) AS intentos,
                pc.author AS autor,
-               pc.reason AS motivo
+               pc.reason AS motivo,
+               (ae.punch_uid IS NOT NULL)::int AS alternative,
+               ae.clock_offset_seconds,
+               to_char(ae.incorporated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS incorporated_at
           FROM punch p
           JOIN worker w ON w.uid = p.worker_id
           LEFT JOIN seal s ON s.punch_uid = p.uid
           LEFT JOIN seal_job j ON j.punch_uid = p.uid
           LEFT JOIN punch_correction pc ON pc.replaces_uid = p.uid
+          LEFT JOIN alternative_event ae ON ae.punch_uid = p.uid
         SQL;
 
     public function __construct(private readonly PDO $pdo)
@@ -255,6 +259,9 @@ final class Estado
             'intentos' => (int) $row['intentos'],
             'autor' => $nullable($row['autor']),
             'motivo' => $nullable($row['motivo']),
+            'alternative' => (int) $row['alternative'] === 1,
+            'clock_offset_seconds' => $row['clock_offset_seconds'] === null ? null : (int) $row['clock_offset_seconds'],
+            'incorporated_at' => $nullable($row['incorporated_at']),
         ];
     }
 
@@ -272,6 +279,12 @@ final class Estado
             'etiqueta' => TipoMarca::etiqueta($tipo),
             'servidorUtc' => $mark['occurred_at'],
             'origen' => $mark['origin'],
+            // Una marca alterna se distingue de una en línea también en el contrato de la
+            // pantalla: no es lo mismo una marca que llegó cuando se hizo que una capturada
+            // sin red e incorporada después.
+            'alternativa' => $mark['alternative'],
+            'desvioRelojSegundos' => $mark['clock_offset_seconds'],
+            'incorporadoEn' => $mark['incorporated_at'],
             'hash' => $mark['hash'],
             'sello' => [
                 'estado' => $mark['sealed'] ? 'sellada' : 'en_cola',

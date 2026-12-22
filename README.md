@@ -74,6 +74,7 @@ Not here yet, by design: the scheduled re-stamping (refresh) extensions.
 | `docs/EVIDENCE.md` | Evidence chain design: append-only ledger, deterministic canonicalization, how the hash is recomputed years later (in Spanish). |
 | `docs/SEALING.md` | Transport to the PSC and sealing queue: states, retry schedule, environment variables, what `bin/seal-worker --status` means (in Spanish). |
 | `docs/ANCHORING.md` | Public anchoring (OpenTimestamps, transparency logs) as **additional evidence, never a NOM-151 constancia**: levels, what travels (the hash and nothing else), offline verification, irreversible activation (in Spanish). |
+| `docs/ALTERNATIVO.md` | Alternative register (STPS Séptima VI): offline kiosk queue, signed contingency file, idempotent incorporation keeping the original hour, and the clock-skew declaration (in Spanish). |
 
 ## Install and run
 
@@ -211,6 +212,25 @@ With `APP_ENV=production` the worker refuses to use the local test TSA
 (`fixtures/local-tsa`): those tokens are signed with a self-signed certificate and are not
 evidence. Without a configured PSC the product says «en cola de sellado», never «sellada».
 
+
+## Alternative register (no network)
+
+When the kiosk has no network, the mark is kept in the terminal's own storage with the time of
+its **last synchronized reference clock**, signed, and marked as `alternative`. It is
+incorporated later through the normal ledger path, **once** per event id, keeping the original
+`occurred_at`; the incorporation time and the terminal's declared clock skew stay recorded.
+`bin/verify-chain` verifies these marks like any other.
+
+```sh
+export OPENCLOCKIN_ALTERNATIVE_KEY='<long secret>'   # HMAC per event, required
+export OPENCLOCKIN_ALTERNATIVE_TOKEN='<long secret>' # authorizes the terminal endpoint
+php bin/import-alternativas --file=contingencia.json # or .csv, signed, idempotent
+```
+
+`POST /api/alternativos` takes `{"eventos": [...]}` with `X-Terminal-Token`; the export
+`GET /registro.csv` / `GET /registro.json` is the Disposición Cuarta document and declares
+`origen_registro` (`en_linea` / `alternativo`) plus the clock skew. Details in
+`docs/ALTERNATIVO.md`.
 
 ## Licence
 

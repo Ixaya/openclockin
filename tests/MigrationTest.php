@@ -19,7 +19,8 @@ use PHPUnit\Framework\TestCase;
  * Orden vigente (las ramas de la v1, ya integradas):
  *   0001 ledger · 0002 append-only · 0003 instante atado al documento (fix de integridad)
  *   0004 acceso y alta · 0005 clave `_idem` del fichaje · 0006 cola de sellado ·
- *   0007 registro de proveedores de sellado y la cadena CA guardada con cada sello
+ *   0007 registro de proveedores de sellado y la cadena CA guardada con cada sello ·
+ *   0008 anclaje público y nivel por sello · 0009 registro alternativo (bandeja + anotación)
  */
 final class MigrationTest extends TestCase
 {
@@ -43,18 +44,18 @@ final class MigrationTest extends TestCase
 
         self::assertSame([], $this->tables($pdo), 'la base debe estar vacía antes de migrar');
 
-        self::assertSame(['0001', '0002', '0003', '0004', '0005', '0006', '0007', '0008'], $this->database->migrator()->up());
+        self::assertSame(['0001', '0002', '0003', '0004', '0005', '0006', '0007', '0008', '0009'], $this->database->migrator()->up());
         self::assertSame(
-            ['account', 'anchor', 'evidence_bundle', 'punch', 'punch_correction', 'punch_idem', 'seal', 'seal_job', 'seal_refresh', 'sealing_provider', 'session', 'shift', 'site', 'worker'],
+            ['account', 'alternative_event', 'anchor', 'evidence_bundle', 'punch', 'punch_correction', 'punch_idem', 'seal', 'seal_job', 'seal_refresh', 'sealing_provider', 'session', 'shift', 'site', 'worker'],
             $this->tables($pdo),
         );
         self::assertTrue($this->viewExists($pdo, 'punch_status'));
 
         $status = $this->database->migrator()->status();
-        self::assertSame(['0001', '0002', '0003', '0004', '0005', '0006', '0007', '0008'], array_column($status, 'version'));
-        self::assertSame([true, true, true, true, true, true, true, true], array_column($status, 'applied'));
+        self::assertSame(['0001', '0002', '0003', '0004', '0005', '0006', '0007', '0008', '0009'], array_column($status, 'version'));
+        self::assertSame([true, true, true, true, true, true, true, true, true], array_column($status, 'applied'));
 
-        self::assertSame(['0008', '0007', '0006', '0005', '0004', '0003', '0002', '0001'], $this->database->migrator()->reset());
+        self::assertSame(['0009', '0008', '0007', '0006', '0005', '0004', '0003', '0002', '0001'], $this->database->migrator()->reset());
         self::assertSame([], $this->tables($pdo));
         self::assertFalse($this->viewExists($pdo, 'punch_status'));
         self::assertSame([], $this->functions($pdo), 'las funciones de inmutabilidad también se van');
@@ -70,6 +71,10 @@ final class MigrationTest extends TestCase
     public function testDownGoesOneStepAtATime(): void
     {
         $this->database->migrate();
+
+        self::assertSame(['0009'], $this->database->migrator()->down(1));
+        self::assertNotContains('alternative_event', $this->tables($this->database->pdo()), 'la bandeja era de la 0009');
+        self::assertContains('punch', $this->tables($this->database->pdo()), 'el libro no se toca al revertir la bandeja');
 
         self::assertSame(['0008'], $this->database->migrator()->down(1));
         self::assertNotContains('anchor', $this->tables($this->database->pdo()), 'la tabla de anclajes era de la 0008');
@@ -123,6 +128,7 @@ final class MigrationTest extends TestCase
         $this->database->migrate()->seed();
         $pdo = $this->database->pdo();
 
+        self::assertSame(['0009'], $this->database->migrator()->down(1));
         self::assertSame(['0008'], $this->database->migrator()->down(1));
         self::assertSame(['0007'], $this->database->migrator()->down(1));
         self::assertSame(['0006'], $this->database->migrator()->down(1));

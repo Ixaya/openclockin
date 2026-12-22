@@ -40,6 +40,9 @@ así que `composer install` puede exigir `--ignore-platform-req=ext-pdo_pgsql`.
 | `GET` | `/fichar` | sesión | Página de fichaje sin JavaScript: turno abierto, botones y confirmación de la marca. |
 | `POST` | `/fichar` | sesión | Ficha: `_csrf`, `_idem`, `tipo` y, opcional, `centro`. `303` → `/fichar?marca=<id>`. |
 | `GET` | `/api/estado` | público (identidad si hay sesión) | Todo lo que pinta una pantalla, con el contrato de `web/docs/API-CONTRACT.md`. Admite `?marca=<id>` y `?centro=<code>`. |
+| `POST` | `/api/alternativos` | token de terminal (`X-Terminal-Token`) | Entrega la cola del kiosko (`{"eventos":[…]}`). Exige firma HMAC por evento; incorpora una sola vez por `event_uid` y conserva la hora original. `503` si falta clave o token en la instalación; `401` si el token no cuadra. |
+| `GET` | `/admin/alternativas` | admin | Bandeja del registro alternativo: pendientes e incorporadas, con desvío del reloj y hora de incorporación. |
+| `GET` | `/registro.csv` · `/registro.json` | sesión (alcance por rol) | Documento de la Disposición Cuarta: una fila por marca con `origen_registro` (`en_linea` / `alternativo`), desvío y hora de incorporación. |
 | `GET` | `/panel` | sesión | Resumen por rol y, si la cuenta tiene persona enlazada, sus últimas 10 marcas. |
 | `GET` | `/marcas` | sesión | Marcas. `?worker_code=` sólo para supervisor y administrador. |
 | `GET` | `/informe` | sesión | Informe de horas e incidencias del periodo. `?desde=&hasta=` o `?periodo=semana\|quincena\|mes`; `?centro=` y `?trabajador=` acotan. |
@@ -347,6 +350,42 @@ en papel y lo pueda comprobar **sin nuestra base y sin nuestra red**.
 - **El token se entrega tal cual llegó** del PSC (A.4.1): no se reescribe ni se reserializa.
 - **Verificación**: `bin/verify-receipt <recibo.json> --cafile <psc-ca.pem>`, en cualquier
   máquina, sin PostgreSQL. Detalle en `docs/EVIDENCE.md` §5.1.
+
+## Registro alternativo (`POST /api/alternativos`, `GET /admin/alternativas`, `GET /registro.csv|json`)
+
+Captura sin red (STPS, Disposición Séptima, fracción VI): ver `docs/ALTERNATIVO.md`. Lo que decide
+esta capa:
+
+- **Quién entrega**: `X-Terminal-Token` comparado con `hash_equals` contra
+  `OPENCLOCKIN_ALTERNATIVE_TOKEN`. Sin token configurado, el endpoint contesta `503` y no hay
+  camino abierto «por comodidad».
+- **Que no se tocó**: cada evento trae `signature` (HMAC-SHA256 sobre los campos de captura con
+  `OPENCLOCKIN_ALTERNATIVE_KEY`). Un evento sin firma válida va a `rechazadas` y no toca la base.
+  Sin clave, `503 sin_clave`.
+- **Una sola vez**: `event_uid` es la PK de `alternative_event` y el uid de la marca. Un segundo
+  envío contesta `duplicadas` y no crea filas; no hay «leer y luego insertar».
+- **La hora no se reescribe**: `occurred_at` es la hora original declarada; `incorporated_at` se
+  sella con `now()` y el desvío del reloj viaja en `clock_offset_seconds`. La marca entra por
+  `Ledger::appendPunch()` con `origin` `terminal` (kiosko) o `api` (fichero).
+
+```json
+{"eventos":[{"event_uid":"…","terminal_code":"KIOSCO-1","worker_code":"EMP-001",
+ "site_code":"MTY-01","tipo":"entrada","occurred_at":"2026-12-22T18:48:16.032000Z",
+ "captured_at":"2026-12-22T18:58:16.032000Z","clock_reference_at":"2026-12-22T18:48:15.032000Z",
+ "clock_offset_seconds":600,"source":"kiosk","signature":"<64 hex>"}]}
+```
+
+Respuesta: `{incorporadas:[uid…], duplicadas:[uid…], rechazadas:[{event_uid,motivo}], marcas:{…}}`.
+El kiosko borra de su cola lo incorporado y lo duplicado; lo rechazado se queda para revisarlo.
+
+El fichero de contingencia usa la misma forma (`source: "file"`) y se importa con
+`bin/import-alternativas --file=…` (JSON o CSV). El CSV lleva las mismas columnas más `signature`.
+Importar dos veces el mismo fichero da `duplicadas` y **cero filas nuevas**.
+
+El documento de la Disposición Cuarta (`/registro.csv`, `/registro.json`) se arma desde el libro y
+la bandeja: cada fila dice `origen_registro` y, si fue alternativo, `desvio_reloj_segundos`,
+`capturado_en`, `referencia_reloj` e `incorporado_en`. No inventa CURP, RFC ni puesto: si la
+instalación declara `OPENCLOCKIN_PATRON_*`, salen; si no, el patrón los completa al entregar.
 
 ## Lo que esta pieza **no** decide
 

@@ -16,6 +16,7 @@ final class Request
      * @param array<string, string> $query
      * @param array<string, string> $post
      * @param array<string, string> $cookies
+     * @param array<string, string> $headers cabeceras normalizadas a minúsculas
      */
     public function __construct(
         public readonly string $method,
@@ -24,6 +25,8 @@ final class Request
         public readonly array $post = [],
         public readonly array $cookies = [],
         public readonly bool $secure = false,
+        public readonly string $body = '',
+        public readonly array $headers = [],
     ) {
     }
 
@@ -51,7 +54,15 @@ final class Request
             self::strings($_POST),
             self::strings($_COOKIE),
             $secure,
+            self::body(),
+            self::headers(),
         );
+    }
+
+    /** Una cabecera por nombre, sin distinguir mayúsculas; '' si no vino. */
+    public function header(string $name): string
+    {
+        return $this->headers[strtolower($name)] ?? '';
     }
 
     public function cookie(string $name): ?string
@@ -86,5 +97,39 @@ final class Request
         }
 
         return $clean;
+    }
+
+    /** Cuerpo crudo de la petición (JSON del kiosko). Acotado: no se aceptan cuerpos enormes. */
+    private static function body(): string
+    {
+        $body = file_get_contents('php://input');
+        if (! is_string($body)) {
+            return '';
+        }
+
+        return strlen($body) > 2 * 1024 * 1024 ? '' : $body;
+    }
+
+    /**
+     * Cabeceras HTTP normalizadas a minúsculas. `HTTP_X_TERMINAL_TOKEN` llega como
+     * `x-terminal-token`; el `Content-Type` no lleva el prefijo `HTTP_`.
+     *
+     * @return array<string, string>
+     */
+    private static function headers(): array
+    {
+        $headers = [];
+        foreach ($_SERVER as $key => $value) {
+            if (! is_string($value)) {
+                continue;
+            }
+            if (str_starts_with($key, 'HTTP_')) {
+                $headers[strtolower(str_replace('_', '-', substr($key, 5)))] = $value;
+            } elseif ($key === 'CONTENT_TYPE' || $key === 'CONTENT_LENGTH') {
+                $headers[strtolower(str_replace('_', '-', $key))] = $value;
+            }
+        }
+
+        return $headers;
     }
 }

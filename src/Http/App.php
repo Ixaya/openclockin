@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace OpenClockIn\Http;
 
 use InvalidArgumentException;
+use JsonException;
 use OpenClockIn\AccessDenied;
+use OpenClockIn\Alternativa;
 use OpenClockIn\Anchor\AnchorStore;
 use OpenClockIn\Actor;
 use OpenClockIn\Auth;
@@ -19,6 +21,7 @@ use OpenClockIn\Instant;
 use OpenClockIn\Ledger;
 use OpenClockIn\LoginRejected;
 use OpenClockIn\PunchReader;
+use OpenClockIn\RegistroJornada;
 use OpenClockIn\Role;
 use OpenClockIn\Seal\ProviderRefused;
 use OpenClockIn\Seal\ProviderRegistry;
@@ -100,6 +103,9 @@ final class App
             $path === '/fichar' && $method === 'POST' => $this->fichar($request, $session),
             $path === '/fichar' => $this->ficharForm($request, $session),
             $path === '/api/estado' && $method === 'GET' => $this->estado($request, $session),
+            $path === '/api/alternativos' && $method === 'POST' => $this->alternativos($request),
+            $path === '/registro.csv' && $method === 'GET' => $this->registro($request, $session, true),
+            $path === '/registro.json' && $method === 'GET' => $this->registro($request, $session, false),
             $path === '/corregir-marca' && $method === 'POST' => $this->corregirMarca($request, $session),
             $path === '/corregir-marca' => $this->correcciones($request, $session),
             $path === '/', $path === '/panel' => $this->panel($session),
@@ -114,7 +120,9 @@ final class App
             $receiptMatch => $this->receipt($session, rawurldecode($receiptAction[1])),
             $path === '/admin/anclaje' && $method === 'POST' => $this->activateAnchor($request, $session),
             $path === '/admin/anclaje' => $this->anchorsScreen($request, $session),
+            $path === '/admin/alternativas' && $method === 'GET' => $this->alternativasScreen($session),
             $path === '/salir' || $path === '/api/estado' || $path === '/informe' || $path === '/informe.csv'
+                || $path === '/api/alternativos' || $path === '/registro.csv' || $path === '/registro.json'
                 || str_starts_with($path, '/admin/') || str_starts_with($path, '/recibos/') => Response::html(
                 Views::message('Método no permitido', 'Esa dirección no acepta ese método.'),
                 405,
@@ -302,6 +310,120 @@ final class App
             $request->query('marca'),
             $request->query('duplicada') === '1',
         ));
+    }
+
+    /**
+     * `POST /api/alternativos`: el kiosko entrega lo que capturó sin red.
+     *
+     * Tres puertas, y ninguna es opcional: el token del terminal dice **quién** puede
+     * entregar; la firma HMAC por evento dice **que el contenido no se tocó**; y la
+     * idempotencia por `event_uid` dice que un reenvío no crea otra marca. El endpoint no
+     * inventa la hora: incorpora la que el terminal declara y anota su desvío.
+     */
+    private function alternativos(Request $request): Response
+    {
+        $token = trim((string) (getenv('OPENCLOCKIN_ALTERNATIVE_TOKEN') ?: ''));
+        if ($token === '') {
+            return Response::json([
+                'error' => 'sin_configurar',
+                'detalle' => 'Falta OPENCLOCKIN_ALTERNATIVE_TOKEN: el endpoint de registro alternativo está apagado.',
+            ], 503);
+        }
+        if (! hash_equals($token, $request->header('x-terminal-token'))) {
+            return Response::json(['error' => 'no_autorizado', 'detalle' => 'Token de terminal ausente o incorrecto.'], 401);
+        }
+        if (! Alternativa::configurada()) {
+            return Response::json([
+                'error' => 'sin_clave',
+                'detalle' => 'Falta OPENCLOCKIN_ALTERNATIVE_KEY: sin clave no se puede comprobar la firma.',
+            ], 503);
+        }
+        if (trim($request->body) === '') {
+            return Response::json(['error' => 'cuerpo_vacio', 'detalle' => 'Se esperaba un JSON con «eventos».'], 400);
+        }
+
+        try {
+            $payload = json_decode($request->body, true, 64, JSON_THROW_ON_ERROR);
+        } catch (JsonException $e) {
+            return Response::json(['error' => 'json_invalido', 'detalle' => 'El cuerpo no es JSON: ' . $e->getMessage()], 400);
+        }
+
+        if (! is_array($payload) || ! is_array($payload['eventos'] ?? null)) {
+            return Response::json(['error' => 'forma_invalida', 'detalle' => 'Se esperaba {"eventos": [...]}.'], 400);
+        }
+
+        try {
+            $resultado = (new Alternativa($this->pdo))->incorporar(
+                array_values($payload['eventos']),
+                Alternativa::SOURCE_KIOSK,
+            );
+        } catch (InvalidArgumentException $e) {
+            return Response::json(['error' => 'lote_invalido', 'detalle' => $e->getMessage()], 400);
+        }
+
+        return Response::json($resultado + ['ahora_utc' => $this->serverInstant()]);
+    }
+
+    /**
+     * `GET /admin/alternativas`: la bandeja visible. Una marca alterna se distingue de una
+     * en línea y se ve su desvío; si quedara algo pendiente por una incidencia, sale arriba.
+     */
+    private function alternativasScreen(Session $session): Response
+    {
+        $actor = $this->requireAdmin($session);
+        if ($actor === null) {
+            return $this->sessionExpired();
+        }
+
+        $alternativa = new Alternativa($this->pdo);
+
+        return Response::html(Views::alternativas(
+            $actor,
+            $alternativa->listado(200),
+            $alternativa->resumen(),
+            $session->csrfToken(),
+        ));
+    }
+
+    /**
+     * `GET /registro.json` y `GET /registro.csv`: el documento de la Disposición Cuarta.
+     *
+     * El JSON se sirve en forma canónica y como descarga, para que su SHA-256 se pueda
+     * recalcular fuera; el CSV es el mismo documento en el formato declarado. Los dos dicen
+     * qué registros fueron alternativos y con qué desvío de reloj.
+     */
+    private function registro(Request $request, Session $session, bool $csv): Response
+    {
+        $actor = $this->actor($session);
+        if ($actor === null) {
+            return $this->sessionExpired();
+        }
+
+        try {
+            $periodo = (new Informe($this->pdo))->periodo(
+                $request->query('periodo'),
+                $request->query('desde'),
+                $request->query('hasta'),
+                $request->query('centro'),
+            );
+            $documento = (new RegistroJornada($this->pdo))->documento(
+                $actor,
+                $periodo,
+                $request->query('centro'),
+                $request->query('trabajador'),
+            );
+        } catch (InvalidArgumentException $e) {
+            return Response::html(Views::message('Registro de jornada', $e->getMessage()), 400);
+        }
+
+        $nombre = sprintf('registro-%s_%s', (string) $documento['periodo']['desde'], (string) $documento['periodo']['hasta']);
+
+        return $csv
+            ? Response::csv(RegistroJornada::csv($documento), $nombre . '.csv')
+            : Response::jsonDownload(
+                (string) json_encode($documento, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE),
+                $nombre . '.json',
+            );
     }
 
     private function panel(Session $session): Response

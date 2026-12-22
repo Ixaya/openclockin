@@ -1,0 +1,137 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * php bin/import-alternativas --file=<ruta> [--json]
+ *
+ * Importa un fichero de contingencia (JSON o CSV) con marcas capturadas sin red, para
+ * centros que no tienen terminal propio. Cada evento lleva su firma HMAC-SHA256 y se
+ * comprueba antes de tocar la base: un fichero manipulado no entra.
+ *
+ * Formatos:
+ *
+ *   JSON  {"eventos": [ {event_uid, terminal_code, worker_code, site_code, tipo,
+ *                        occurred_at, captured_at, clock_reference_at,
+ *                        clock_offset_seconds, source: "file", signature}, … ]}
+ *
+ *   CSV   cabecera con esos mismos nombres separados por «;» (una fila por evento).
+ *         El campo `source` tiene que ser `file`.
+ *
+ * La firma usa OPENCLOCKIN_ALTERNATIVE_KEY y el mensaje versionado del producto:
+ *   openclockin/alternativa/v1|event_uid|terminal_code|worker_code|site_code|tipo|
+ *   occurred_at|captured_at|clock_reference_at|clock_offset_seconds|source
+ *
+ * Es idempotente: importar dos veces el mismo fichero no crea una segunda marca por evento.
+ * Sale con 0 si todo lo que venía entró o ya estaba; con 1 si algún evento se rechazó.
+ */
+
+use OpenClockIn\Alternativa;
+use OpenClockIn\Db;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$file = '';
+$asJson = false;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if (str_starts_with($argument, '--file=')) {
+        $file = substr($argument, 7);
+        continue;
+    }
+    if ($argument === '--json') {
+        $asJson = true;
+        continue;
+    }
+    if ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/import-alternativas --file=<ruta.json|ruta.csv> [--json]\n");
+        exit(0);
+    }
+    fwrite(STDERR, "argumento desconocido: {$argument}\n");
+    exit(2);
+}
+
+if ($file === '' || ! is_file($file)) {
+    fwrite(STDERR, "falta --file con un fichero existente\n");
+    exit(2);
+}
+
+if (! Alternativa::configurada()) {
+    fwrite(STDERR, "falta OPENCLOCKIN_ALTERNATIVE_KEY: sin clave no se puede comprobar la firma del fichero\n");
+    exit(2);
+}
+
+/**
+ * @return list<array<string, mixed>>
+ */
+function eventosDelFichero(string $file): array
+{
+    $contenido = (string) file_get_contents($file);
+    $extension = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+
+    if ($extension === 'csv') {
+        $lineas = preg_split('/\r\n|\n|\r/', trim($contenido));
+        if ($lineas === false || count($lineas) < 2) {
+            throw new InvalidArgumentException('el CSV de contingencia no tiene filas');
+        }
+        $cabeceras = str_getcsv(array_shift($lineas), ';');
+        $eventos = [];
+        foreach ($lineas as $numero => $linea) {
+            if (trim($linea) === '') {
+                continue;
+            }
+            $valores = str_getcsv($linea, ';');
+            if (count($valores) !== count($cabeceras)) {
+                throw new InvalidArgumentException(sprintf(
+                    'la fila %d del CSV tiene %d columnas y la cabecera %d',
+                    $numero + 2,
+                    count($valores),
+                    count($cabeceras),
+                ));
+            }
+            $evento = array_combine($cabeceras, $valores);
+            if ($evento === false) {
+                throw new InvalidArgumentException('la fila ' . ($numero + 2) . ' del CSV no se pudo leer');
+            }
+            $eventos[] = $evento;
+        }
+
+        return $eventos;
+    }
+
+    try {
+        $decodificado = json_decode($contenido, true, 64, JSON_THROW_ON_ERROR);
+    } catch (JsonException $e) {
+        throw new InvalidArgumentException('el fichero no es JSON: ' . $e->getMessage());
+    }
+    if (! is_array($decodificado) || ! is_array($decodificado['eventos'] ?? null)) {
+        throw new InvalidArgumentException('el JSON tiene que ser {"eventos": [...]}');
+    }
+
+    return array_values($decodificado['eventos']);
+}
+
+try {
+    $eventos = eventosDelFichero($file);
+    $resultado = (new Alternativa(Db::fromEnv()))->incorporar($eventos, Alternativa::SOURCE_FILE);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+
+if ($asJson) {
+    fwrite(STDOUT, json_encode($resultado, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+} else {
+    printf(
+        "importadas: %d · duplicadas: %d · rechazadas: %d\n",
+        count($resultado['incorporadas']),
+        count($resultado['duplicadas']),
+        count($resultado['rechazadas']),
+    );
+    foreach ($resultado['rechazadas'] as $rechazo) {
+        printf("  rechazada %s: %s\n", $rechazo['event_uid'], $rechazo['motivo']);
+    }
+}
+
+exit($resultado['rechazadas'] === [] ? 0 : 1);

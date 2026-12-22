@@ -42,6 +42,8 @@ final class PunchReader
                     to_char(p.occurred_at AT TIME ZONE s.timezone, \'HH24:MI\') AS occurred_local,
                     (se.uid IS NOT NULL)::int AS sealed,
                     se.level AS seal_level,
+                    (ae.punch_uid IS NOT NULL)::int AS alternative,
+                    ae.clock_offset_seconds,
                     (SELECT a.state
                        FROM anchor a
                       WHERE a.punch_uid = p.uid
@@ -58,6 +60,7 @@ final class PunchReader
                JOIN site s ON s.uid = p.site_id
                LEFT JOIN punch_correction pc ON pc.corrects_uid = p.uid
                LEFT JOIN seal se ON se.punch_uid = p.uid
+               LEFT JOIN alternative_event ae ON ae.punch_uid = p.uid
               WHERE w.code = :code AND p.shift_date = :dia
               ORDER BY p.occurred_at, p.uid'
         );
@@ -79,6 +82,8 @@ final class PunchReader
                 'sealed' => (int) $row['sealed'] === 1,
                 'seal_level' => $nullable($row['seal_level']),
                 'anchor_state' => $nullable($row['anchor_state']),
+                'alternative' => (int) $row['alternative'] === 1,
+                'clock_offset_seconds' => $row['clock_offset_seconds'] === null ? null : (int) $row['clock_offset_seconds'],
                 'corrected' => $corrected,
                 'superseded_by' => $nullable($row['superseded_by']),
                 'correction_author' => $nullable($row['correction_author']),
@@ -124,6 +129,8 @@ final class PunchReader
                     to_char(p.occurred_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS occurred_at,
                     (s.uid IS NOT NULL)::int AS sealed,
                     s.level AS seal_level,
+                    (ae.punch_uid IS NOT NULL)::int AS alternative,
+                    ae.clock_offset_seconds,
                     (SELECT a.state
                        FROM anchor a
                       WHERE a.punch_uid = p.uid
@@ -133,6 +140,7 @@ final class PunchReader
                FROM punch p
                JOIN worker w ON w.uid = p.worker_id
                LEFT JOIN seal s ON s.punch_uid = p.uid
+               LEFT JOIN alternative_event ae ON ae.punch_uid = p.uid
               WHERE w.code = :code
               ORDER BY p.occurred_at DESC
               LIMIT ' . $limit
@@ -148,6 +156,8 @@ final class PunchReader
             'sealed' => (int) $row['sealed'] === 1,
             'seal_level' => $row['seal_level'] === null ? null : (string) $row['seal_level'],
             'anchor_state' => $row['anchor_state'] === null ? null : (string) $row['anchor_state'],
+            'alternative' => (int) $row['alternative'] === 1,
+            'clock_offset_seconds' => $row['clock_offset_seconds'] === null ? null : (int) $row['clock_offset_seconds'],
         ], $statement->fetchAll());
     }
 
