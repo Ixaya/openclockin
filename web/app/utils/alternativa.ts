@@ -6,8 +6,10 @@
  * sincronizado** más el tiempo transcurrido, y queda marcada como `alternativo`.
  *
  * Reglas que no se negocian:
- *  · Sin referencia de tiempo no se captura. Un terminal que acaba de arrancar y no ha
- *    hablado con el servidor no puede saber qué hora es; inventarla sería peor que no fichar.
+ *  · Sin referencia de tiempo no se captura. Un terminal que nunca ha hablado con el servidor
+ *    no puede saber qué hora es; inventarla sería peor que no fichar. La referencia se guarda
+ *    en el almacén del aparato al sincronizar, así que sobrevive a reinicios y cortes de
+ *    energía (`rehidratar()`), y es la del **último** reloj de referencia sincronizado.
  *  · La hora de la marca es la de la referencia, no la de pared del aparato: si el reloj del
  *    terminal está desviado, `occurred_at` sigue siendo el instante bueno y el desvío se
  *    declara en `clock_offset_seconds`.
@@ -62,6 +64,18 @@ export interface Relojes {
   monotono: () => number
 }
 
+/**
+ * Referencia de tiempo tal como queda escrita en el almacén del terminal, para poder fichar
+ * después de un corte de energía. Guarda el instante del servidor y la hora de pared del
+ * aparato en ese mismo momento: de los dos sale tanto la hora de la marca como su desvío.
+ */
+export interface ReferenciaDeReloj {
+  version: 1
+  referencia: string
+  pared_ms: number
+  monotono_ms: number
+}
+
 export interface DatosCaptura {
   terminal_code: string
   worker_code: string
@@ -98,18 +112,34 @@ export class SinReferenciaDeTiempo extends Error {
 }
 
 /**
- * Reloj del terminal: la última hora del servidor más el tiempo monótono transcurrido desde
- * que se sincronizó. La hora de pared del aparato no decide el instante de la marca; sólo se
- * usa para calcular y declarar su desvío.
+ * Reloj del terminal: la última hora del servidor más el tiempo transcurrido desde que se
+ * sincronizó. La hora de pared del aparato no decide el instante de la marca; sólo se usa
+ * para calcular y declarar su desvío.
+ *
+ * Hay dos formas de medir ese tiempo transcurrido y las dos son ciertas:
+ *
+ *  · **monótono** (terminal encendido): `performance.now`, inmune a que alguien mueva la hora
+ *    del aparato. Es la forma normal mientras el proceso vive.
+ *  · **pared** (tras un corte de energía): el contador monótono empieza de cero con el aparato,
+ *    así que no sirve. Se usa la hora de pared descontando el desvío que ya tenía el aparato al
+ *    sincronizarse: `referencia + (pared_ahora − pared_al_sincronizar)`. El desvío que se
+ *    declara es el conocido en la sincronización, no uno inventado después.
+ *
+ * La referencia se escribe en el almacén del terminal al sincronizar (`CLAVE_REFERENCIA`) y se
+ * rehidrata al arrancar: sin eso, un corte de energía dejaba al kiosko sin poder fichar.
  */
 export class RelojDeReferencia {
   private readonly relojes: Relojes
+  private readonly almacen: Almacen | null
   private referenciaMs: number | null = null
   private monotonoEnSincronizacion = 0
+  private paredEnSincronizacion = 0
   private referenciaUtc: string | null = null
+  private base: 'monotono' | 'pared' = 'monotono'
 
-  constructor(relojes: Relojes) {
+  constructor(relojes: Relojes, almacen: Almacen | null = null) {
     this.relojes = relojes
+    this.almacen = almacen
   }
 
   /** `servidorUtc` es `servidor.ahoraUtc` de `/api/estado` (UTC con microsegundos). */
@@ -121,6 +151,49 @@ export class RelojDeReferencia {
     this.referenciaMs = parsed
     this.referenciaUtc = canonico(new Date(parsed))
     this.monotonoEnSincronizacion = this.relojes.monotono()
+    this.paredEnSincronizacion = this.relojes.pared()
+    this.base = 'monotono'
+    this.persistir()
+  }
+
+  /**
+   * Recupera la última referencia escrita en el almacén del terminal. Se llama al arrancar,
+   * después de un reinicio o de un corte de energía. Devuelve `false` si no había ninguna
+   * (terminal que nunca se sincronizó) o si lo guardado no se puede creer.
+   */
+  rehidratar(): boolean {
+    if (this.almacen === null) {
+      return false
+    }
+    const crudo = this.almacen.getItem(CLAVE_REFERENCIA)
+    if (crudo === null || crudo === '') {
+      return false
+    }
+
+    let guardada: unknown
+    try {
+      guardada = JSON.parse(crudo)
+    } catch {
+      return false
+    }
+    if (!esReferenciaDeReloj(guardada)) {
+      return false
+    }
+
+    this.referenciaMs = Date.parse(guardada.referencia)
+    if (Number.isNaN(this.referenciaMs)) {
+      this.referenciaMs = null
+
+      return false
+    }
+    this.referenciaUtc = canonico(new Date(this.referenciaMs))
+    this.paredEnSincronizacion = guardada.pared_ms
+    this.monotonoEnSincronizacion = this.relojes.monotono()
+    // El contador monótono no sobrevive al corte: el tiempo transcurrido se mide con la hora
+    // de pared descontando el desvío que el aparato ya tenía al sincronizarse.
+    this.base = 'pared'
+
+    return true
   }
 
   get sincronizado(): boolean {
@@ -131,13 +204,27 @@ export class RelojDeReferencia {
     return this.referenciaUtc
   }
 
-  /** El instante de la marca: referencia + tiempo monótono. */
+  /** De dónde viene la referencia viva: de esta sincronización o del almacén tras un corte. */
+  get fuente(): 'sincronizacion' | 'almacen' | null {
+    if (this.referenciaMs === null) {
+      return null
+    }
+
+    return this.base === 'monotono' ? 'sincronizacion' : 'almacen'
+  }
+
+  /** El instante de la marca: referencia + tiempo transcurrido (monótono o de pared). */
   ahora(): Date {
     if (this.referenciaMs === null) {
       throw new SinReferenciaDeTiempo()
     }
 
-    return new Date(this.referenciaMs + (this.relojes.monotono() - this.monotonoEnSincronizacion))
+    const transcurrido =
+      this.base === 'monotono'
+        ? this.relojes.monotono() - this.monotonoEnSincronizacion
+        : this.relojes.pared() - this.paredEnSincronizacion
+
+    return new Date(this.referenciaMs + transcurrido)
   }
 
   /** La hora de pared del aparato. Puede estar desviada: sólo sirve para declarar el desvío. */
@@ -149,6 +236,42 @@ export class RelojDeReferencia {
   desvioSegundos(): number {
     return Math.round((this.relojes.pared() - this.ahora().getTime()) / 1000)
   }
+
+  /**
+   * Deja la referencia en el almacén del terminal. Si el almacén falla (sin cuota, de sólo
+   * lectura) el terminal sigue fichando con la referencia en RAM: lo que se pierde es la
+   * capacidad de sobrevivir a un corte de energía, no la marca en curso.
+   */
+  private persistir(): void {
+    if (this.almacen === null || this.referenciaMs === null || this.referenciaUtc === null) {
+      return
+    }
+    const guardada: ReferenciaDeReloj = {
+      version: 1,
+      referencia: this.referenciaUtc,
+      pared_ms: this.paredEnSincronizacion,
+      monotono_ms: this.monotonoEnSincronizacion
+    }
+    try {
+      this.almacen.setItem(CLAVE_REFERENCIA, JSON.stringify(guardada))
+    } catch {
+      // Sin espacio o almacén no escribible: se conserva la referencia en memoria.
+    }
+  }
+}
+
+function esReferenciaDeReloj(valor: unknown): valor is ReferenciaDeReloj {
+  if (typeof valor !== 'object' || valor === null) {
+    return false
+  }
+  const registro = valor as Partial<ReferenciaDeReloj>
+
+  return (
+    registro.version === 1 &&
+    typeof registro.referencia === 'string' &&
+    Number.isFinite(registro.pared_ms) &&
+    Number.isFinite(registro.monotono_ms)
+  )
 }
 
 /**

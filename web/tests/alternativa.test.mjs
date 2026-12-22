@@ -13,6 +13,7 @@ import { createHmac } from 'node:crypto'
 
 import {
   CLAVE_COLA,
+  CLAVE_REFERENCIA,
   ColaAlternativa,
   RelojDeReferencia,
   SinReferenciaDeTiempo,
@@ -57,9 +58,12 @@ function contadorUuids() {
 }
 
 test('sin referencia de tiempo no se captura: no se inventa la hora', async () => {
-  const reloj = new RelojDeReferencia({ pared: Date.now, monotono: () => 0 })
-  const cola = new ColaAlternativa(new AlmacenEnMemoria(), reloj)
+  const almacen = new AlmacenEnMemoria()
+  const reloj = new RelojDeReferencia({ pared: Date.now, monotono: () => 0 }, almacen)
+  const cola = new ColaAlternativa(almacen, reloj)
 
+  assert.equal(reloj.rehidratar(), false, 'un terminal que nunca sincronizó no tiene nada guardado')
+  assert.equal(reloj.fuente, null)
   await assert.rejects(
     () =>
       cola.capturar(
@@ -69,6 +73,129 @@ test('sin referencia de tiempo no se captura: no se inventa la hora', async () =
     SinReferenciaDeTiempo
   )
   assert.equal(cola.pendientes(), 0)
+})
+
+test('al sincronizar, la referencia queda escrita en el almacén del terminal', () => {
+  const almacen = new AlmacenEnMemoria()
+  const reloj = new RelojDeReferencia(
+    { pared: () => BASE_MS + 600_000, monotono: () => 5000 },
+    almacen
+  )
+  reloj.sincronizar(SERVIDOR)
+
+  const guardada = JSON.parse(almacen.getItem(CLAVE_REFERENCIA))
+  assert.equal(guardada.version, 1)
+  assert.equal(guardada.referencia, SERVIDOR, 'se guarda el instante del servidor, no el de pared')
+  assert.equal(guardada.pared_ms, BASE_MS + 600_000, 'y la hora de pared de ese mismo momento')
+  assert.equal(guardada.monotono_ms, 5000)
+  assert.equal(reloj.fuente, 'sincronizacion')
+})
+
+test('tras un corte de energía el terminal rehidrata la referencia y sigue fichando', async () => {
+  const almacen = new AlmacenEnMemoria()
+  const uuid = contadorUuids()
+
+  // Proceso 1: el terminal se sincroniza una vez y captura dos marcas con la red caída.
+  let monotono = 1000
+  let pared = BASE_MS + 600_000 // el reloj del aparato va 10 min adelantado
+  const relojAntes = new RelojDeReferencia({ pared: () => pared, monotono: () => monotono }, almacen)
+  relojAntes.sincronizar(SERVIDOR)
+  const colaAntes = new ColaAlternativa(almacen, relojAntes, { uuid })
+  for (const tipo of ['entrada', 'comida_inicio']) {
+    await colaAntes.capturar(
+      { terminal_code: 'CDMX-01', worker_code: 'EMP-001', site_code: 'CDMX-01', tipo },
+      CLAVE
+    )
+    monotono += 60_000
+    pared += 60_000
+  }
+  assert.equal(colaAntes.pendientes(), 2)
+  assert.equal(relojAntes.fuente, 'sincronizacion')
+
+  // Corte de energía: el contador monótono vuelve a cero y el aparato pasa una hora apagado.
+  monotono = 0
+  pared += 3_600_000
+
+  // Proceso 2, con el almacén que sobrevive al corte y la red todavía caída.
+  const relojDespues = new RelojDeReferencia(
+    { pared: () => pared, monotono: () => monotono },
+    almacen
+  )
+  assert.equal(relojDespues.sincronizado, false, 'en RAM no queda nada: hay que rehidratar')
+  assert.equal(relojDespues.rehidratar(), true, 'la referencia del almacén se recupera al arrancar')
+  assert.equal(relojDespues.sincronizado, true)
+  assert.equal(relojDespues.fuente, 'almacen')
+  assert.equal(relojDespues.referencia, SERVIDOR, 'la última referencia sincronizada, no una nueva')
+
+  const colaDespues = new ColaAlternativa(almacen, relojDespues, { uuid })
+  assert.equal(colaDespues.pendientes(), 2, 'las marcas en cola siguen ahí')
+
+  const evento = await colaDespues.capturar(
+    { terminal_code: 'CDMX-01', worker_code: 'EMP-001', site_code: 'CDMX-01', tipo: 'comida_fin' },
+    CLAVE
+  )
+
+  // 18:00 de referencia + 62 min transcurridos desde la sincronización (2 min de las marcas
+  // anteriores + 1 h de aparato apagado), medidos con la hora de pared, que es la única que
+  // sobrevive al corte. La hora de pared no se usa como hora de la marca.
+  assert.equal(evento.occurred_at, '2026-12-22T19:02:00.000000Z')
+  assert.equal(evento.captured_at, '2026-12-22T19:12:00.000000Z', 'el aparato sigue 10 min adelantado')
+  assert.equal(evento.clock_reference_at, SERVIDOR)
+  assert.equal(
+    evento.clock_offset_seconds,
+    600,
+    'se declara el desvío conocido al sincronizar: no se recalcula ni se inventa'
+  )
+  assert.match(evento.signature, /^[0-9a-f]{64}$/, 'la marca rehidratada se firma igual que las demás')
+  assert.equal(colaDespues.pendientes(), 3)
+})
+
+test('una sincronización después del reinicio sustituye la referencia y vuelve al reloj monótono', async () => {
+  const almacen = new AlmacenEnMemoria()
+  const uuid = contadorUuids()
+  let monotono = 1000
+  let pared = BASE_MS + 600_000
+
+  const primera = new RelojDeReferencia({ pared: () => pared, monotono: () => monotono }, almacen)
+  primera.sincronizar(SERVIDOR)
+
+  // Reinicio y vuelta de la red: se sincroniza otra vez con una hora de servidor más nueva.
+  monotono = 0
+  pared += 7_200_000
+  const segunda = new RelojDeReferencia({ pared: () => pared, monotono: () => monotono }, almacen)
+  segunda.rehidratar()
+  segunda.sincronizar('2026-12-22T20:00:00.000000Z')
+  assert.equal(segunda.fuente, 'sincronizacion')
+  assert.equal(JSON.parse(almacen.getItem(CLAVE_REFERENCIA)).referencia, '2026-12-22T20:00:00.000000Z')
+
+  const cola = new ColaAlternativa(almacen, segunda, { uuid })
+  const evento = await cola.capturar(
+    { terminal_code: 'CDMX-01', worker_code: 'EMP-001', site_code: 'CDMX-01', tipo: 'salida' },
+    CLAVE
+  )
+  assert.equal(evento.occurred_at, '2026-12-22T20:00:00.000000Z')
+  assert.equal(evento.clock_offset_seconds, 600)
+})
+
+test('una referencia guardada ilegible no se usa: mejor no fichar que inventar la hora', async () => {
+  const almacen = new AlmacenEnMemoria()
+  almacen.setItem(CLAVE_REFERENCIA, '{"version":1,"referencia":"no-es-una-fecha","pared_ms":0}')
+  const reloj = new RelojDeReferencia({ pared: Date.now, monotono: () => 0 }, almacen)
+  const cola = new ColaAlternativa(almacen, reloj)
+
+  assert.equal(reloj.rehidratar(), false)
+  assert.equal(reloj.fuente, null)
+  await assert.rejects(
+    () =>
+      cola.capturar(
+        { terminal_code: 'CDMX-01', worker_code: 'EMP-001', site_code: 'CDMX-01', tipo: 'entrada' },
+        CLAVE
+      ),
+    SinReferenciaDeTiempo
+  )
+
+  almacen.setItem(CLAVE_REFERENCIA, 'no es json')
+  assert.equal(new RelojDeReferencia({ pared: Date.now, monotono: () => 0 }, almacen).rehidratar(), false)
 })
 
 test('5 marcas sin red quedan en el almacén con la hora de la referencia y su desvío', async () => {
