@@ -159,14 +159,19 @@ Comprueba, sobre el fichero y con las mismas funciones que la cadena
 4. `openssl ts -verify -token_in -digest <hash>` acepta el token con la CA del PSC;
 5. la política, el `serialNumber` y el `genTime` del paquete son los que dice el token;
 6. los refrendos sellan el token anterior (A.4.2.f);
-7. las correcciones apuntan al hash vigente de la marca y a esa marca.
+7. las correcciones apuntan al hash vigente de la marca y a esa marca;
+8. **cada prueba de anclaje público** (`anchors`) ancla la huella del documento, es la que se
+   guardó (su `sha256`), declara el nivel `public_anchor` y **se sostiene**: la prueba `.ots` se
+   recalcula hasta el bloque y su cabecera, o la prueba de inclusión recalcula la raíz del registro.
+   Si falta la cabecera del bloque, el veredicto es `sin verificar`, nunca `verificado`
+   (`docs/ANCHORING.md` §5).
 
 Veredictos, y ninguno es «bueno» por defecto:
 
 | Veredicto | Salida | Qué significa |
 |---|---|---|
 | `verificado` | 0 | todo cuadra y openssl acepta el token con la CA |
-| `marca sin constancia` | 0 | el paquete es coherente y no hay sello: la marca está registrada y nada la compromete ante un tercero |
+| `marca sin constancia` | 0 | el paquete es coherente y no hay ninguna prueba que lo comprometa ante un tercero |
 | `sin verificar` | 2 | falta `openssl` o la CA del PSC: **no se afirma nada** del token |
 | `falla` | 1 | un byte cambiado, un hash que no sale, un refrendo que sella otra cosa |
 | — | 3 | el paquete no se puede leer o el comando se usó mal |

@@ -156,7 +156,8 @@ final class PscConformanceCommandTest extends LedgerTestCase
         $run = $this->sealProvider(['--list']);
 
         self::assertSame(0, $run['exit'], 'salida: ' . $run['output']);
-        self::assertMatchesRegularExpression('/\* alpha\s+test/', $run['output'], 'el activo se marca');
+        self::assertMatchesRegularExpression('/\* alpha\s+rfc3161\s+test/', $run['output'], 'el activo se marca');
+        self::assertStringContainsString('nivel          test — sello de pruebas', $run['output']);
         self::assertStringContainsString('conformidad    CONFORME el', $run['output']);
         self::assertStringContainsString('sin probar (no se puede activar en producción)', $run['output']);
     }

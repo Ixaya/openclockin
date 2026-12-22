@@ -73,6 +73,7 @@ Not here yet, by design: the scheduled re-stamping (refresh) extensions.
 | `docs/SCOPE.md` | Scope of v1, with the norm cited by numeral (in Spanish; it is a decision document). |
 | `docs/EVIDENCE.md` | Evidence chain design: append-only ledger, deterministic canonicalization, how the hash is recomputed years later (in Spanish). |
 | `docs/SEALING.md` | Transport to the PSC and sealing queue: states, retry schedule, environment variables, what `bin/seal-worker --status` means (in Spanish). |
+| `docs/ANCHORING.md` | Public anchoring (OpenTimestamps, transparency logs) as **additional evidence, never a NOM-151 constancia**: levels, what travels (the hash and nothing else), offline verification, irreversible activation (in Spanish). |
 
 ## Install and run
 

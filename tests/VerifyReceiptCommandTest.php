@@ -81,7 +81,7 @@ final class VerifyReceiptCommandTest extends LedgerTestCase
 
         self::assertSame(0, $result['exit'], 'salida del comando: ' . $result['output']);
         self::assertStringContainsString('veredicto: marca sin constancia', $result['output']);
-        self::assertStringContainsString('no hay sello que comprometa su hash', $result['output']);
+        self::assertStringContainsString('no hay ninguna prueba que comprometa su hash', $result['output']);
         self::assertStringNotContainsString('FALLA', $result['output'], 'no es un error genérico: es una marca sin constancia');
     }
 
