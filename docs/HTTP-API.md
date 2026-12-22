@@ -311,12 +311,26 @@ en papel y lo pueda comprobar **sin nuestra base y sin nuestra red**.
     "token_sha256": "…", "tsa_subject": "…"
   },
   "seal_refreshes": [],
-  "corrections": []
+  "corrections": [],
+  "anchors": [
+    {
+      "anchored_at": "2026-12-22T14:17:09Z", "attested_at": null,
+      "digest": "<el mismo sha256 de record>",
+      "headers": {}, "kind": "opentimestamps", "level": "public_anchor",
+      "proof": "<base64 del .ots>", "proof_sha256": "…",
+      "provider_code": "opentimestamps-pool", "state": "pending",
+      "statement": "Anclaje público: acredita existencia desde …; no es una constancia NOM-151, …"
+    }
+  ]
 }
 ```
 
   `seal` es `null` mientras la marca no tenga constancia: el recibo se sirve igual y se
-  verifica como «marca sin constancia», no como error.
+  verifica como «marca sin constancia», no como error. `seal.level` dice qué nivel tiene ese
+  token (`psc_nom151` o `test`), y `anchors` (lista, puede ir vacía) lleva las pruebas de
+  anclaje público con su nivel (`public_anchor`), su estado (`pending` / `confirmed`) y la
+  frase que las presenta: un anclaje público **nunca** se presenta como constancia
+  (`docs/ANCHORING.md`).
 
 - **Las dos horas, y qué acredita cada una.** El bloque `record.occurred_at` es el instante
   que el servidor asignó a la marca: lo que lo protege es el registro del libro append-only,
