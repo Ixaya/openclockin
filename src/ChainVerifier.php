@@ -152,6 +152,7 @@ final class ChainVerifier
             // como constancia NOM-151, y el recibo tiene que poder decirlo años después.
             $level = $this->stringField($sealDocument, 'level');
             $sealReport['level'] = $level;
+            $sealReport['level_note'] = in_array($level, SealLevel::ALL, true) ? SealLevel::note($level) : '';
 
             // Y viaja con su frase. Un recibo emitido antes de que el sello la llevara se
             // explica igual: se toma la del catálogo para su nivel, sin tocar el veredicto.
@@ -600,7 +601,7 @@ final class ChainVerifier
         );
 
         $seal = $this->fetchRow(
-            'SELECT uid, punch_uid, policy_oid, serial_number, gen_time, tsa_subject,
+            'SELECT uid, punch_uid, policy_oid, serial_number, gen_time, tsa_subject, level,
                     to_char(gen_time AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS gen_time_canon,
                     encode(message_imprint, \'hex\') AS message_imprint_hex,
                     encode(token_sha256, \'hex\') AS token_sha256_hex,
@@ -736,6 +737,11 @@ final class ChainVerifier
             'policy_oid' => $seal['policy_oid'],
             'serial_number' => $seal['serial_number'],
             'gen_time' => $seal['gen_time'],
+            // El nivel se lee de la fila (o del documento, en un recibo descargado): es lo
+            // que permite decir «sello propio» sin volver a preguntar cómo está configurada
+            // la instalación hoy.
+            'level' => isset($seal['level']) && is_string($seal['level']) ? $seal['level'] : null,
+            'level_note' => isset($seal['level']) && is_string($seal['level']) ? SealLevel::note($seal['level']) : '',
             'message_imprint' => $imprint,
             'token_sha256' => $tokenSha,
             'ca_chain_sha256' => $seal['ca_chain_sha256_hex'] ?? null,

@@ -45,6 +45,15 @@ final class SealLevel
     /** Fixtures del demo: sirve para enseñar el producto, no para probar nada. */
     public const TEST = 'test';
 
+    /**
+     * La negación que acompaña a un sello propio cuando lo emite la TSA de la instancia
+     * (`bin/tsa-serve`). No es un quinto nivel: es la frase que impide que «sello propio»
+     * se lea como «constancia». La frase completa del nivel es de `compliance`
+     * (`STATEMENTS`); esta nota es la declaración negativa que el recibo y la pantalla
+     * tienen que poder enseñar sin reescribir ese texto.
+     */
+    public const SELF_SIGNED_NOTE = 'sello propio de la instancia: no es una constancia NOM-151';
+
     public const ALL = [self::PSC_NOM151, self::PUBLIC_ANCHOR, self::SELF_SIGNED, self::TEST];
 
     /**
@@ -135,6 +144,17 @@ final class SealLevel
     public static function attestsThirdParty(string $level): bool
     {
         return self::STATEMENTS[self::assertKnown($level)]['attests_third_party'];
+    }
+
+    /**
+     * La nota que acompaña al nivel del sello dentro del recibo. Hoy sólo el sello propio
+     * tiene algo que negar: lo demás ya lo dice su frase. Devuelve cadena vacía cuando no
+     * hay nota, y el recibo omite la clave en ese caso (un campo vacío en un documento que
+     * se firma es ruido que parece afirmación).
+     */
+    public static function note(string $level): string
+    {
+        return $level === self::SELF_SIGNED ? self::SELF_SIGNED_NOTE : '';
     }
 
     /**

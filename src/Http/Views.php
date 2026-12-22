@@ -759,7 +759,11 @@ final class Views
 
         $level = $punch['seal_level'] ?? null;
         if (is_string($level) && $level !== '') {
-            $parts[] = SealLevel::label($level);
+            // Un sello propio se llama por su nombre completo y con lo que **no** es: «sello
+            // propio» a secas en una lista se lee como «constancia», y no lo es.
+            $parts[] = $level === SealLevel::SELF_SIGNED
+                ? SealLevel::SELF_SIGNED_NOTE
+                : SealLevel::label($level);
         }
 
         $anchor = $punch['anchor_state'] ?? null;

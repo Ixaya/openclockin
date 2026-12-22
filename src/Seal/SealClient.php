@@ -69,15 +69,21 @@ final class SealClient implements SealingProvider
         // otro PSC, los sellos de hoy tienen que seguir verificándose con ésta.
         $chain = $caFile === null ? null : @file_get_contents($caFile);
 
+        $transport = $config->transport();
+
         return new self(
-            $config->transport(),
+            $transport,
             $config->policyOid,
             new OpensslTimestamp(caFile: $caFile),
             'environment',
             is_string($chain) && str_contains($chain, 'BEGIN CERTIFICATE') ? $chain : null,
-            // El transporte de fixtures del demo es una TSA de pruebas y así se declara: una
-            // marca sellada con él no puede salir con nivel de constancia.
-            $config->transport()->isTestDouble() ? SealLevel::TEST : SealLevel::PSC_NOM151,
+            // El nivel lo decide el transporte, no quien llama: el de fixtures del demo es una
+            // TSA de pruebas (`test`); la TSA propia de la instancia firma con nuestra clave y
+            // se declara `self_signed` (acredita integridad, no tercero); sólo un endpoint que
+            // no es ninguna de las dos cosas puede ser la constancia de un PSC acreditado.
+            $transport->isTestDouble()
+                ? SealLevel::TEST
+                : ($config->isInstanceTsa() ? SealLevel::SELF_SIGNED : SealLevel::PSC_NOM151),
         );
     }
 

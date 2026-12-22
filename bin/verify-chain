@@ -10,6 +10,7 @@ declare(strict_types=1);
  * existen, refrendos y correcciones). Sale con código 1 si algo no cuadra.
  */
 
+use OpenClockIn\Anchor\SealLevel;
 use OpenClockIn\ChainVerifier;
 use OpenClockIn\Db;
 use OpenClockIn\OpensslTimestamp;
@@ -91,6 +92,23 @@ foreach ($report['punches'] as $punch) {
                 ? 'sin proveedor declarado (sello anterior al registro de proveedores)'
                 : $punch['seal']['provider_code'],
         );
+
+        // El nivel, dicho: un token de la TSA de la instancia no es una constancia NOM-151 y
+        // el informe no puede llamarlo igual que el de un PSC acreditado.
+        $level = $punch['seal']['level'] ?? null;
+        printf(
+            "  %-22s %s  %s\n",
+            'sello (nivel)',
+            '—   ',
+            is_string($level) && in_array($level, SealLevel::ALL, true)
+                ? SealLevel::label($level) . ' (' . $level . ')'
+                : 'sin nivel declarado (sello anterior a los niveles)',
+        );
+
+        $note = (string) ($punch['seal']['level_note'] ?? '');
+        if ($note !== '') {
+            printf("  %-22s %s  %s\n", 'sello (nota)', '—   ', $note);
+        }
     } else {
         printf("  %-22s %s  %s\n", 'sello', '—   ', 'sin constancia (pendiente de sellado)');
     }

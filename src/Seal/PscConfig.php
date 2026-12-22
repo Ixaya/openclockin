@@ -37,6 +37,7 @@ final class PscConfig
         public readonly ?string $caFile,
         public readonly int $timeoutSeconds,
         public readonly string $appEnv,
+        public readonly bool $instanceTsa,
     ) {
     }
 
@@ -69,12 +70,23 @@ final class PscConfig
             $ca === '' ? null : $ca,
             $timeout,
             self::env('APP_ENV', 'development'),
+            self::flag('OPENCLOCKIN_TSA_INSTANCE'),
         );
     }
 
     public function isProduction(): bool
     {
         return $this->appEnv === 'production';
+    }
+
+    /**
+     * ¿Este endpoint es la TSA propia de la instancia (`bin/tsa-serve`)? Lo declara el
+     * operador y **sólo sirve para bajar el nivel que se guarda** (`self_signed`): no hay
+     * ninguna forma de usarlo para presentar un sello propio como constancia NOM-151.
+     */
+    public function isInstanceTsa(): bool
+    {
+        return $this->instanceTsa;
     }
 
     /**
@@ -110,13 +122,30 @@ final class PscConfig
                 throw new TransportRefused('OPENCLOCKIN_PSC_URL está vacío: no hay a quién pedirle el sello');
             }
 
-            if ($this->isProduction() && ! str_starts_with($this->url, 'https://')) {
+            if ($this->isProduction() && ! str_starts_with($this->url, 'https://') && ! $this->isLoopbackEndpoint()) {
                 throw new TransportRefused(
                     'en producción el PSC tiene que ir por HTTPS: ' . $this->url
-                    . ' dejaría la huella de las marcas al descubierto en la red',
+                    . ' dejaría la huella de las marcas al descubierto en la red'
+                    . ($this->instanceTsa ? ' (la TSA de la instancia sí puede ir por http si escucha en loopback)' : ''),
                 );
             }
         }
+    }
+
+    /**
+     * ¿La URL apunta a esta misma máquina? Sólo entonces se admite `http://` en producción
+     * para la TSA de la instancia: el tráfico no sale de la máquina, así que no hay red donde
+     * pueda leerlo nadie.
+     */
+    private function isLoopbackEndpoint(): bool
+    {
+        if (! $this->instanceTsa) {
+            return false;
+        }
+
+        $host = parse_url($this->url, PHP_URL_HOST);
+
+        return is_string($host) && in_array($host, ['127.0.0.1', '[::1]', '::1'], true);
     }
 
     public function transport(): TimestampTransport
@@ -133,5 +162,12 @@ final class PscConfig
         $value = getenv($name);
 
         return $value === false ? $default : trim($value);
+    }
+
+    private static function flag(string $name): bool
+    {
+        $value = getenv($name);
+
+        return $value !== false && in_array(strtolower(trim($value)), ['1', 'true', 'yes', 'si', 'sí'], true);
     }
 }

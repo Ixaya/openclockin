@@ -10,6 +10,9 @@ declare(strict_types=1);
 
 namespace OpenClockIn\Seal;
 
+use OpenClockIn\Tsa\Signer;
+use OpenClockIn\Tsa\SigningFailed;
+
 /**
  * TSA local de pruebas: firma de verdad, pero **no es un PSC**.
  *
@@ -42,107 +45,35 @@ final class FixtureTransport implements TimestampTransport
         return true;
     }
 
+    /**
+     * La firma la hace el mismo `Signer` que `bin/tsa-serve`: aquí no hay dos formas de
+     * sellar, sólo dos formas de llegar a él (en proceso o por HTTP). Lo que cambia es que
+     * este transporte se usa dentro de la suite y del demo, y por eso dice en su nombre que
+     * no es un PSC.
+     */
     public function query(string $requestDer): string
     {
         if ($requestDer === '') {
             throw TransportException::permanent('la petición de sello está vacía');
         }
 
-        $config = $this->asset('tsa.cnf');
-        $this->asset('tsa.crt');
-        $this->asset('tsa.key');
+        $signer = new Signer($this->directory, $this->openssl);
 
-        $request = tempnam(sys_get_temp_dir(), 'oc-tsq-');
-        $response = tempnam(sys_get_temp_dir(), 'oc-tsr-');
-        if ($request === false || $response === false) {
-            throw TransportException::transient('no se pudo crear un fichero temporal para la TSA local');
-        }
-        file_put_contents($request, $requestDer);
-        @unlink($response);
-
-        $lock = fopen($config . '.lock', 'c');
-        if ($lock === false) {
-            @unlink($request);
-            throw TransportException::transient('no se pudo abrir el candado de la TSA local');
-        }
-
-        try {
-            flock($lock, LOCK_EX);
-            $result = $this->run([
-                $this->openssl, 'ts', '-reply',
-                '-config', $config,
-                '-queryfile', $request,
-                '-out', $response,
-            ]);
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-            @unlink($request);
-        }
-
-        if (! $result['ok']) {
-            @unlink($response);
-            throw self::failure($result['output']);
-        }
-
-        $bytes = @file_get_contents($response);
-        @unlink($response);
-
-        if ($bytes === false || $bytes === '') {
-            throw TransportException::transient('la TSA local no escribió ningún TimeStampResp');
-        }
-
-        return $bytes;
-    }
-
-    private function asset(string $name): string
-    {
-        $path = rtrim($this->directory, '/') . '/' . $name;
-        if (! is_file($path)) {
+        $missing = $signer->missingAssets();
+        if ($missing !== []) {
             throw new TransportRefused(sprintf(
                 'la TSA local de pruebas está incompleta: falta %s. Genérela con scripts/make-local-tsa.sh %s',
-                $name,
+                implode(', ', $missing),
                 $this->directory,
             ));
         }
 
-        return $path;
-    }
-
-    /**
-     * `openssl` dice en su salida si la petición no le gusta; eso no se arregla reintentando.
-     * Todo lo demás (fichero de serie bloqueado, falta de espacio, un fallo del propio
-     * binario) se reintenta.
-     */
-    private static function failure(string $output): TransportException
-    {
-        $line = trim($output);
-        $lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $line) ?: [])));
-        $detail = $lines === [] ? '(sin salida)' : (string) end($lines);
-
-        foreach (['invalid', 'wrong', 'unsupported', 'unable to load', 'no such file'] as $hint) {
-            if (stripos($line, $hint) !== false) {
-                return TransportException::permanent('la TSA local rechazó la petición: ' . $detail);
-            }
+        try {
+            return $signer->respond($requestDer);
+        } catch (SigningFailed $failure) {
+            throw $failure->permanent
+                ? TransportException::permanent($failure->getMessage())
+                : TransportException::transient($failure->getMessage());
         }
-
-        return TransportException::transient('la TSA local no pudo firmar: ' . $detail);
-    }
-
-    /** @param list<string> $command @return array{ok: bool, output: string} */
-    private function run(array $command): array
-    {
-        $descriptors = [1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
-        $process = @proc_open($command, $descriptors, $pipes);
-        if (! is_resource($process)) {
-            return ['ok' => false, 'output' => 'no se pudo ejecutar ' . $command[0]];
-        }
-
-        $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
-        fclose($pipes[1]);
-        fclose($pipes[2]);
-        $exit = proc_close($process);
-
-        return ['ok' => $exit === 0, 'output' => (string) $output];
     }
 }

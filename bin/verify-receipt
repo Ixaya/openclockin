@@ -182,6 +182,15 @@ if ($report['seal'] !== null) {
         }
     }
 
+    // La nota del nivel: cuando el sello es propio de la instancia, lo que hay que decir es
+    // lo que **no** es. Sin esta línea, «nivel self_signed» se lee como papeleo.
+    $note = (string) ($seal['level_note'] ?? '');
+    if ($note !== '') {
+        foreach (explode("\n", wordwrap('declara: ' . $note, 94, "\n", false)) as $line) {
+            printf("             %s\n", $line);
+        }
+    }
+
     foreach (explode("\n", wordwrap($attests['gen_time'] ?? EvidenceReceipt::ATTESTED['gen_time'], 94, "\n", false)) as $line) {
         printf("             %s\n", $line);
     }
