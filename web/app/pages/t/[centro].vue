@@ -99,7 +99,8 @@ useHead({ title: 'Kiosko · OpenClockIn' })
 <template>
   <main v-if="estado" id="principal" tabindex="-1" class="pantalla pantalla--kiosko">
     <div class="kiosko__barra">
-      <p class="sistema">Kiosko</p>
+      <!-- El nombre del sistema («Kiosko del centro») lo pone la cabecera del producto en el
+           cascarón: aquí no se repite. Esta barra es sólo la salida del aparato. -->
       <!-- Salida discreta: la pone la pantalla, no el aparato; en el centro no se pulsa nunca. -->
       <NuxtLink to="/" class="kiosko__salir" rel="nofollow">Salir del kiosko</NuxtLink>
     </div>

@@ -75,31 +75,114 @@ select {
   top: var(--ix-space-2);
 }
 
-/* ------------------------------------------------------------ banda de demo */
+/* ------------------------------------------------- marco de Ixaya (la casa) */
 
-/* Lo primero de la página y en el HTML que sirve el servidor: si el aviso llega por
-   JavaScript, no llega. Tinte de atención declarado —el mismo par que el sello en cola—:
-   texto #7a4a00 sobre #f3eee5, 6,06:1. Se lee a 375 px sin desplazar. */
-.banda-demo {
-  border-bottom: var(--ix-border-hairline) solid var(--ix-color-rule-strong);
+/* Capa 1 de dos. Franja fina fuera del producto: es lo único de esta página que dice de
+   quién es el proyecto. Tinte declarado de la casa (ivory) y texto atenuado medido
+   (6,27:1 el texto normal, 15,68:1 el enlace en tinta). No lleva logo a propósito: una
+   franja con el logo de Ixaya vuelve a incrustar el sitio dentro del producto. */
+.marco {
+  border-bottom: var(--ix-border-hairline) solid var(--ix-color-rule);
+  background: var(--ix-color-surface-sunken);
+}
+
+.marco__fila {
+  padding-block: var(--ix-space-2);
+}
+
+.marco__texto {
+  margin: 0;
+  color: var(--ix-color-text-muted);
+  font-size: var(--ix-text-sm);
+  line-height: var(--ix-leading-normal);
+}
+
+.marco__enlace {
+  color: var(--ix-color-text);
+  font-weight: var(--ix-weight-bold);
+  text-underline-offset: 0.2em;
+}
+
+/* ------------------------------------------------------------- separador */
+
+/* Capa 2 de dos. El límite se ve, no se adivina: etiqueta pequeña y línea de 2 px a todo
+   lo ancho. La etiqueta es un rótulo, no un título: no compite con el h1 de la portada ni
+   con la cabecera del producto. */
+.separador__fila {
+  padding-block: var(--ix-space-3) var(--ix-space-1);
+}
+
+.separador__etiqueta {
+  margin: 0;
+  color: var(--ix-color-text-muted);
+  font-size: var(--ix-text-sm);
+  font-weight: var(--ix-weight-medium);
+  letter-spacing: var(--ix-tracking-label);
+  text-transform: uppercase;
+}
+
+.separador__linea {
+  border-top: 2px solid var(--ix-color-text);
+}
+
+/* ------------------------------------------------- producto (marca blanca) */
+
+/* Capa 3. El producto, con su cabecera y su aviso, y sin la marca de Ixaya: en
+   producción el logo y los colores los pone cada cliente. */
+.producto {
+  border-bottom: var(--ix-border-hairline) solid var(--ix-color-rule);
+  padding-bottom: var(--ix-space-3);
+}
+
+.producto__fila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ix-space-1) var(--ix-space-4);
+  padding-block: var(--ix-space-3) var(--ix-space-2);
+}
+
+.producto__marca {
+  margin: 0;
+  color: var(--ix-color-text);
+  font-size: var(--ix-text-lg);
+  font-weight: var(--ix-weight-bold);
+  letter-spacing: var(--ix-tracking-tight);
+}
+
+/* El aviso de demo, dentro del producto y en el HTML que sirve el servidor: si llegara por
+   JavaScript, no llegaría. Mismo tinte de atención declarado que el sello en cola
+   (#7a4a00 sobre #f3eee5, 6,06:1) y sin reducir: se lee a 375 px sin desplazar. */
+.producto__aviso {
+  margin: 0;
+  padding: var(--ix-space-2) var(--ix-space-3);
   border-left: 4px solid var(--ix-color-attention);
   background: #f3eee5;
   color: var(--ix-color-attention);
-}
-
-.banda-demo .contenedor {
-  padding-block: var(--ix-space-3);
-}
-
-.banda-demo__texto {
-  margin: 0;
   font-size: var(--ix-text-sm);
   font-weight: var(--ix-weight-medium);
   line-height: var(--ix-leading-normal);
 }
 
-.barra {
-  border-bottom: var(--ix-border-hairline) solid var(--ix-color-rule);
+.producto__nav {
+  display: flex;
+  gap: var(--ix-space-4);
+  font-size: var(--ix-text-md);
+}
+
+.producto__nav a {
+  display: inline-flex;
+  min-height: var(--ix-tap-target);
+  align-items: center;
+  color: var(--ix-color-text-muted);
+  text-decoration: none;
+}
+
+.producto__nav a[aria-current='page'] {
+  color: var(--ix-color-text);
+  font-weight: var(--ix-weight-bold);
+  text-decoration: underline;
 }
 
 .contenedor {
@@ -109,52 +192,9 @@ select {
   padding-inline: var(--ix-gutter);
 }
 
-.barra__fila {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ix-space-3);
-  padding-block: var(--ix-space-3);
-}
-
-.marca {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--ix-space-2);
-  color: var(--ix-color-text);
-  font-weight: var(--ix-weight-bold);
-  letter-spacing: var(--ix-tracking-tight);
-  text-decoration: none;
-}
-
-.marca img {
-  width: 28px;
-  height: 28px;
-}
-
-.barra__nav {
-  display: flex;
-  gap: var(--ix-space-4);
-  font-size: var(--ix-text-md);
-}
-
-.barra__nav a {
-  display: inline-flex;
-  min-height: var(--ix-tap-target);
-  align-items: center;
-  color: var(--ix-color-text-muted);
-  text-decoration: none;
-}
-
-.barra__nav a[aria-current='page'] {
-  color: var(--ix-color-text);
-  font-weight: var(--ix-weight-bold);
-  text-decoration: underline;
-}
-
 /* El rótulo del sistema: la cabecera dice en cuál de los tres está quien mira. Es texto, no
-   un menú: no se pulsa. Va en las tres superficies menos la portada, que es la que elige. */
+   un menú: no se pulsa. Va en las superficies de producto; la portada no es ninguna de las
+   tres porque es la que elige. */
 .sistema {
   margin: 0;
   color: var(--ix-color-link);
@@ -184,6 +224,12 @@ select {
 
 .pie p {
   margin: 0;
+}
+
+/* La nota de la licencia va pegada a su enlace, con su espacio: sin él, el paréntesis queda
+   pegado al nombre y se lee como si fuera parte de la URL. */
+.pie__nota {
+  margin-left: var(--ix-space-2);
 }
 
 /* ------------------------------------------------------------------ tipografía */
@@ -655,12 +701,59 @@ a.boton-secundario {
 
 /* ------------------------------------------------- entrada de los tres sistemas */
 
-/* La portada no vende el producto: reparte a la gente entre el kiosko del centro, el portal
-   del empleado y el panel. Cada bloque es un enlace entero (nombre, para qué sirve y su
-   botón) para que se pueda tocar de una vez en un teléfono, y para que a 375×667 quepan los
-   tres y el aviso de demo sin desplazar. Sin tokens nuevos: tarjeta y botón de la casa. */
+/* La portada no vende el producto: explica qué es y reparte a la gente entre el kiosko del
+   centro, el portal del empleado y el panel. Cada bloque es una tarjeta con su nombre, para
+   qué sirve y su botón, y el botón es el único objetivo pulsable (el texto no se pulsa).
+   Sin tokens nuevos: tarjeta y botón de la casa. */
 .portada {
   max-width: 64rem;
+}
+
+/* La entradilla: una línea que dice qué es. Más ancha que el cuerpo de las secciones para
+   que no se lea como un párrafo de relleno. */
+.portada__entradilla {
+  max-width: var(--ix-reading);
+  margin: var(--ix-space-2) 0 0;
+  font-size: var(--ix-text-lg);
+  line-height: var(--ix-leading-prose);
+}
+
+.portada__seccion {
+  margin-top: var(--ix-space-6);
+}
+
+.portada__texto {
+  max-width: var(--ix-reading);
+  margin: var(--ix-space-2) 0 0;
+  line-height: var(--ix-leading-prose);
+}
+
+/* Recorrido en pasos numerados: la numeración la pone la lista, no un texto a mano. */
+.portada__pasos {
+  display: grid;
+  max-width: var(--ix-reading);
+  gap: var(--ix-space-2);
+  margin: var(--ix-space-3) 0 0;
+  padding-left: var(--ix-space-5);
+  line-height: var(--ix-leading-prose);
+}
+
+.portada__miradas {
+  display: grid;
+  max-width: var(--ix-reading);
+  gap: var(--ix-space-2);
+  margin: var(--ix-space-3) 0 0;
+  padding: 0;
+  list-style: none;
+  line-height: var(--ix-leading-prose);
+}
+
+/* La licencia y el código, al cierre: es obligación de la AGPL, no una llamada a la acción. */
+.portada__licencia {
+  max-width: var(--ix-reading);
+  margin-top: var(--ix-space-6);
+  padding-top: var(--ix-space-3);
+  border-top: var(--ix-border-hairline) solid var(--ix-color-rule);
 }
 
 .entradas {
@@ -671,22 +764,22 @@ a.boton-secundario {
   list-style: none;
 }
 
+/* Las tres tarjetas miden lo mismo y su botón cae al mismo pie: la tarjeta es una columna,
+   el texto ocupa lo que necesita y el botón se ancla abajo con `margin-top: auto`. El alto
+   no depende de cuánto texto tenga cada una. */
 .entrada {
-  display: grid;
+  display: flex;
+  height: 100%;
+  flex-direction: column;
   gap: var(--ix-space-1);
-  min-height: var(--ix-tap-target);
   padding: var(--ix-space-3);
   border: 1px solid var(--ix-color-rule-strong);
   background: var(--ix-color-bg);
   color: var(--ix-color-text);
-  text-decoration: none;
-}
-
-.entrada:hover {
-  background: var(--ix-color-surface-sunken);
 }
 
 .entrada__nombre {
+  margin: 0;
   font-size: var(--ix-text-xl);
   font-weight: var(--ix-weight-bold);
   letter-spacing: var(--ix-tracking-tight);
@@ -694,22 +787,36 @@ a.boton-secundario {
 }
 
 .entrada__para {
+  margin: 0;
   color: var(--ix-color-text-muted);
   font-size: var(--ix-text-sm);
   line-height: var(--ix-leading-normal);
 }
 
-/* Parece el botón secundario y es parte del enlace: el bloque entero ya es pulsable, así que
-   no hay dos objetivos que se pisen. La flecha es texto, no un icono. */
+/* El botón de cada tarjeta: mismo tamaño y mismo peso en las tres (una sola clase), 44 px de
+   alto para el dedo y anclado al pie. La flecha es texto, no un icono. */
 .entrada__boton {
-  margin-top: var(--ix-space-1);
+  display: inline-flex;
+  min-height: var(--ix-tap-target);
+  align-self: flex-start;
+  align-items: center;
+  margin-top: auto;
   color: var(--ix-color-link);
   font-size: var(--ix-text-md);
-  font-weight: var(--ix-weight-medium);
+  font-weight: var(--ix-weight-bold);
+  text-decoration: none;
+  text-underline-offset: 0.2em;
 }
 
+.entrada__boton:hover {
+  text-decoration: underline;
+}
+
+/* La flecha va separada del texto con margen y no con un espacio del contenido: como el botón
+   es un flex, el espacio inicial del `::after` se recorta y quedaba «Abrir el kiosko→». */
 .entrada__boton::after {
-  content: ' →';
+  content: '→';
+  margin-left: var(--ix-space-1);
 }
 
 @media (min-width: 60rem) {
@@ -820,13 +927,16 @@ a.boton-secundario {
   margin: 0 auto;
 }
 
-/* El kiosko ocupa la pantalla entera: no hay cabecera ni pie del sitio a su alrededor, sólo
-   el aviso de demo encima. Un solo objetivo (identificarse y fichar) y tipografía de pared,
-   sin tocar la escala del resto del producto. */
+/* El kiosko ocupa el resto de la pantalla: la franja de marco, el separador y la cabecera del
+   producto quedan encima (son las capas de fuera), y aquí dentro no hay menús ni pie. Un solo
+   objetivo (identificarse y fichar) y tipografía de pared, sin tocar la escala del resto del
+   producto. `min-height` no se fija a `100vh`: el alto lo pone el hueco que dejan las capas
+   de arriba, y pedir la pantalla entera otra vez añadiría una barra de desplazamiento. */
 .pantalla--kiosko {
   display: flex;
-  min-height: 100vh;
+  min-height: 0;
   max-width: none;
+  flex: 1 0 auto;
   flex-direction: column;
   padding-top: var(--ix-space-3);
 }

@@ -1,19 +1,20 @@
 <script setup lang="ts">
 /**
- * Cascarón de la aplicación. Hay tres sistemas en la misma instalación y cada uno se
- * anuncia: la cabecera dice en cuál está quien mira, para que nadie confunda el panel
- * administrativo con el kiosko del centro.
+ * Cascarón del demo. Tiene TRES capas y no pueden compartir identidad visual:
  *
- * El rótulo sale de la ruta y no de un componente por página: así las seis pantallas dicen
- * lo mismo sin repetirlo seis veces y sin una dependencia nueva.
+ *  1. **Marco de Ixaya** (arriba): una franja fina que dice de quién es el proyecto y enlaza a
+ *     ixaya.org. Es la única parte con la marca de Ixaya.
+ *  2. **Separador**: una línea de 2 px a todo lo ancho con su etiqueta («Aquí empieza el
+ *     producto»), para que el límite se vea y no se adivine.
+ *  3. **Producto** (debajo): su propia cabecera, con el nombre del sistema en el que está quien
+ *     mira y el aviso de demo, y sin la marca de Ixaya dentro.
  *
- * En el kiosko (`/t/…`) no hay cabecera ni pie del sitio: el aparato de la pared no tiene
- * menús, y en su pantalla no existen «Panel» ni «Mis marcas». La banda de demo sí sigue,
- * porque es un aviso que no puede depender de JavaScript ni de llegar al pie.
+ * Por qué importa: en producción el producto es marca blanca (logo y colores por cliente). Un
+ * demo que mezcla las dos marcas enseña un límite que el producto no tiene.
  *
- * La banda va en el HTML que sirve el servidor, antes de la pantalla: dice las tres cosas
- * que no se pueden callar en un demo público —qué es (datos sintéticos), qué pasa con los
- * datos (se reinician cada día) y qué es el sello (de pruebas)— sin prometer NOM-151.
+ * El aviso de demo va en el HTML que sirve el servidor, dentro de la capa del producto: dice
+ * qué es (datos sintéticos), qué pasa con los datos (se reinicia cada día) y qué es el sello
+ * (de pruebas), sin prometer NOM-151.
  */
 const ruta = useRoute()
 const esKiosko = computed(() => ruta.path.startsWith('/t/'))
@@ -22,38 +23,60 @@ const esInicio = computed(() => ruta.path === '/')
 /** El sistema de la superficie actual. La portada no es ninguno de los tres: los elige. */
 const sistema = computed(() => {
   if (ruta.path.startsWith('/admin')) return 'Administración'
+  if (ruta.path.startsWith('/t/')) return 'Kiosko del centro'
   if (['/entrar', '/fichar', '/mis-marcas'].includes(ruta.path)) return 'Portal del empleado'
   return ''
 })
+
+/**
+ * AGPL §13: el servicio en red tiene que ofrecer el código que corre. La URL la pone quien
+ * instala (`NUXT_PUBLIC_SOURCE_URL`); si no la pone, apunta al repositorio de origen. El tipo
+ * de `runtimeConfig.public` llega como `unknown`, así que se declara aquí una vez.
+ */
+const sourceUrl = useRuntimeConfig().public.sourceUrl as string
 </script>
 
 <template>
   <div class="app">
     <a class="saltar" href="#principal">Saltar al contenido</a>
 
-    <div class="banda-demo">
-      <div class="contenedor">
-        <p class="banda-demo__texto">
-          Demo pública · datos sintéticos · se reinicia cada día · sellos de prueba: no es una
-          constancia NOM-151 ni tiene validez legal.
+    <!-- Capa 1 · marco de Ixaya: franja fina, la única con la marca de Ixaya. -->
+    <div class="marco">
+      <div class="contenedor marco__fila">
+        <p class="marco__texto">
+          <a class="marco__enlace" href="https://ixaya.org" rel="noopener noreferrer">Ixaya.org</a>
+          <span aria-hidden="true"> · </span>proyecto OpenClockIn — demo pública
         </p>
       </div>
     </div>
 
-    <header v-if="!esKiosko" class="barra">
-      <div class="contenedor barra__fila">
-        <NuxtLink to="/" class="marca">
-          <img src="/marca/ixaya.svg" alt="" width="28" height="28" />
-          <span>OpenClockIn</span>
-        </NuxtLink>
+    <!-- Capa 2 · separador: etiqueta pequeña y línea de 2 px a todo lo ancho. -->
+    <div class="separador">
+      <div class="contenedor separador__fila">
+        <p class="separador__etiqueta">Aquí empieza el producto</p>
+      </div>
+      <div class="separador__linea" role="presentation"></div>
+    </div>
+
+    <!-- Capa 3 · producto: cabecera propia (sistema + aviso de demo), sin marca de Ixaya. -->
+    <header class="producto">
+      <div class="contenedor producto__fila">
+        <p class="producto__marca">OpenClockIn</p>
 
         <p v-if="sistema" class="sistema">
           <span class="oculto-visual">Sistema: </span>{{ sistema }}
         </p>
 
-        <nav v-if="!esInicio" class="barra__nav" aria-label="Principal">
+        <nav v-if="!esInicio && !esKiosko" class="producto__nav" aria-label="Principal">
           <NuxtLink to="/">Inicio</NuxtLink>
         </nav>
+      </div>
+
+      <div class="contenedor">
+        <p class="producto__aviso">
+          Demo pública · datos sintéticos · se reinicia cada día · sellos de prueba: no es una
+          constancia NOM-151 ni tiene validez legal.
+        </p>
       </div>
     </header>
 
@@ -61,13 +84,14 @@ const sistema = computed(() => {
 
     <footer v-if="!esKiosko" class="pie">
       <div class="contenedor">
-        <p>
-          OpenClockIn · AGPL-3.0 · Software libre de Ixaya · Sin un PSC contratado no se emite
-          constancia de tiempo.
-        </p>
+        <p>OpenClockIn · AGPL-3.0 · Sin un PSC contratado no se emite constancia de tiempo.</p>
         <p class="mt-2">
           Toda marca de este demo sale como «Sello de pruebas»: no la emite un prestador de
           servicios de certificación acreditado.
+        </p>
+        <p class="mt-2">
+          <a :href="sourceUrl" rel="noopener noreferrer">Código fuente de esta versión</a>
+          <span class="pie__nota">(AGPL-3.0 §13: puedes pedirlo y modificarlo)</span>
         </p>
       </div>
     </footer>
