@@ -24,6 +24,22 @@ $mode = $modeFile === false ? 'ok' : trim((string) @file_get_contents($modeFile)
 $body = file_get_contents('php://input');
 
 switch ($mode) {
+    case 'basic-auth':
+        // Autenticación básica: el servidor exige la cabecera y no firma nada sin ella. Sirve
+        // para comprobar que el registro de proveedores manda la credencial del secreto y no
+        // la guarda en la base.
+        $expected = getenv('FAKE_PSC_BASIC');
+        $sent = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+        if ($expected === false || $expected === '' || $sent !== 'Basic ' . base64_encode($expected)) {
+            http_response_code(401);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo 'falta la credencial del proveedor';
+
+            return;
+        }
+        // Y con la credencial buena, firma como en `ok`.
+        // no break
+
     case 'ok':
         try {
             $reply = (new FixtureTransport((string) getenv('FAKE_PSC_TSA_DIR')))->query((string) $body);
@@ -31,6 +47,14 @@ switch ($mode) {
             http_response_code(400);
             header('Content-Type: text/plain; charset=utf-8');
             echo 'no se pudo firmar: ' . $e->getMessage();
+
+            return;
+        } catch (Throwable $e) {
+            // Una TSA incompleta o mal configurada es un 400 con el motivo, no una página de
+            // error de PHP con código 200: eso último confunde al cliente y a quien depura.
+            http_response_code(400);
+            header('Content-Type: text/plain; charset=utf-8');
+            echo 'el PSC falso no pudo firmar: ' . $e->getMessage();
 
             return;
         }
