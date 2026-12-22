@@ -17,7 +17,14 @@ use InvalidArgumentException;
 final class PunchRecord
 {
     public const KINDS = ['in', 'out', 'meal_start', 'meal_end', 'break_start', 'break_end'];
-    public const ORIGINS = ['web', 'terminal', 'api'];
+
+    /**
+     * Los orígenes que el documento canónico admite. `alternativo` es el cuarto (Disposición
+     * Séptima fracción VI): la marca se tomó sin red —o en un fichero de contingencia— y entró
+     * al libro después, con su hora original. No es un campo nuevo del canónico: es un valor
+     * más del campo que ya existía, así que los hashes anteriores no cambian.
+     */
+    public const ORIGINS = ['web', 'terminal', 'api', 'alternativo'];
 
     public function __construct(
         public readonly string $uid,

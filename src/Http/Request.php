@@ -16,6 +16,7 @@ final class Request
      * @param array<string, string> $query
      * @param array<string, string> $post
      * @param array<string, string> $cookies
+     * @param array<string, string> $headers
      */
     public function __construct(
         public readonly string $method,
@@ -24,6 +25,8 @@ final class Request
         public readonly array $post = [],
         public readonly array $cookies = [],
         public readonly bool $secure = false,
+        public readonly string $body = '',
+        public readonly array $headers = [],
     ) {
     }
 
@@ -38,6 +41,20 @@ final class Request
         $query = [];
         parse_str((string) ($_SERVER['QUERY_STRING'] ?? ''), $query);
 
+        // El cuerpo crudo, tal cual: es lo que lee `POST /api/alternativo`. No se parsea aquí
+        // para que un cuerpo grande (un fichero de contingencia) no se convierta en superglobales.
+        $body = (string) file_get_contents('php://input');
+
+        $headers = [];
+        foreach ($_SERVER as $clave => $valor) {
+            if (str_starts_with((string) $clave, 'HTTP_') && is_string($valor)) {
+                $headers[strtolower(str_replace('_', '-', substr((string) $clave, 5)))] = $valor;
+            }
+        }
+        if (isset($_SERVER['CONTENT_TYPE']) && is_string($_SERVER['CONTENT_TYPE'])) {
+            $headers['content-type'] = $_SERVER['CONTENT_TYPE'];
+        }
+
         $https = strtolower((string) ($_SERVER['HTTPS'] ?? ''));
         $forwarded = strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? ''));
         $secure = ($https !== '' && $https !== 'off')
@@ -51,7 +68,15 @@ final class Request
             self::strings($_POST),
             self::strings($_COOKIE),
             $secure,
+            $body,
+            $headers,
         );
+    }
+
+    /** Una cabecera de la petición, en minúsculas y sin el prefijo HTTP_. */
+    public function header(string $name): ?string
+    {
+        return $this->headers[strtolower($name)] ?? null;
     }
 
     public function cookie(string $name): ?string

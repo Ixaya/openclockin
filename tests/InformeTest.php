@@ -325,17 +325,18 @@ final class InformeTest extends LedgerTestCase
         self::assertStringStartsWith("\xEF\xBB\xBF", $csv, 'UTF-8 con BOM: Excel sin asistente');
         $lineas = explode("\r\n", $csv);
         self::assertSame(
-            "\xEF\xBB\xBFtipo_fila;codigo_trabajador;nombre;centro;dia;entrada;salida;comida_minutos;pausa_minutos;trabajado_hhmm;horas;incidencias",
+            "\xEF\xBB\xBFtipo_fila;codigo_trabajador;nombre;centro;dia;entrada;salida;comida_minutos;pausa_minutos;trabajado_hhmm;horas;incidencias;marcas_alternativas;desfase_alternativo_minutos",
             $lineas[0],
             'cabeceras en español, separadas por punto y coma',
         );
         self::assertSame(
-            'dia;EMP-001;"Trabajadora de Prueba";MTY-01;2026-12-01;09:00;18:00;0;0;9:00;9,00;',
+            'dia;EMP-001;"Trabajadora de Prueba";MTY-01;2026-12-01;09:00;18:00;0;0;9:00;9,00;;0;',
             $lineas[1],
-            'decimales con coma, horas locales del centro y comillas donde el campo lleva espacios',
+            'decimales con coma, horas locales del centro, comillas donde el campo lleva espacios, '
+            . 'y las dos columnas del registro alternativo vacías/en cero cuando no hay ninguna',
         );
         self::assertSame(
-            'total;EMP-001;"Trabajadora de Prueba";MTY-01;;;;;;9:00;9,00;"0 incidencias"',
+            'total;EMP-001;"Trabajadora de Prueba";MTY-01;;;;;;9:00;9,00;"0 incidencias";0;',
             $lineas[2],
         );
     }

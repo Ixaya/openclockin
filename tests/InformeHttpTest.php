@@ -75,16 +75,16 @@ final class InformeHttpTest extends LedgerTestCase
         $lineas = explode("\r\n", $response->body);
         self::assertStringStartsWith("\xEF\xBB\xBF", $response->body, 'UTF-8 con BOM');
         self::assertSame(
-            "\xEF\xBB\xBFtipo_fila;codigo_trabajador;nombre;centro;dia;entrada;salida;comida_minutos;pausa_minutos;trabajado_hhmm;horas;incidencias",
+            "\xEF\xBB\xBFtipo_fila;codigo_trabajador;nombre;centro;dia;entrada;salida;comida_minutos;pausa_minutos;trabajado_hhmm;horas;incidencias;marcas_alternativas;desfase_alternativo_minutos",
             $lineas[0],
         );
         self::assertSame(
-            'dia;EMP-001;"Trabajadora de Prueba";MTY-01;2026-12-01;09:00;18:00;60;0;8:00;8,00;',
+            'dia;EMP-001;"Trabajadora de Prueba";MTY-01;2026-12-01;09:00;18:00;60;0;8:00;8,00;;0;',
             $lineas[1],
             'ocho horas con una de comida, con decimales de coma y horas locales del centro',
         );
         self::assertSame(
-            'total;EMP-001;"Trabajadora de Prueba";MTY-01;;;;;;8:00;8,00;"0 incidencias"',
+            'total;EMP-001;"Trabajadora de Prueba";MTY-01;;;;;;8:00;8,00;"0 incidencias";0;',
             $lineas[2],
         );
         self::assertStringNotContainsString('@', $response->body, 'el informe no lleva correos ni identificadores de acceso');

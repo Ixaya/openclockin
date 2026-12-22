@@ -6,6 +6,9 @@ namespace OpenClockIn\Http;
 
 use InvalidArgumentException;
 use OpenClockIn\AccessDenied;
+use OpenClockIn\Alternativo\AlternativaRechazada;
+use OpenClockIn\Alternativo\EventoAlternativo;
+use OpenClockIn\Alternativo\IngestaAlternativa;
 use OpenClockIn\Anchor\AnchorStore;
 use OpenClockIn\Actor;
 use OpenClockIn\Auth;
@@ -100,6 +103,7 @@ final class App
             $path === '/fichar' && $method === 'POST' => $this->fichar($request, $session),
             $path === '/fichar' => $this->ficharForm($request, $session),
             $path === '/api/estado' && $method === 'GET' => $this->estado($request, $session),
+            $path === '/api/alternativo' && $method === 'POST' => $this->alternativo($request),
             $path === '/corregir-marca' && $method === 'POST' => $this->corregirMarca($request, $session),
             $path === '/corregir-marca' => $this->correcciones($request, $session),
             $path === '/', $path === '/panel' => $this->panel($session),
@@ -114,7 +118,7 @@ final class App
             $receiptMatch => $this->receipt($session, rawurldecode($receiptAction[1])),
             $path === '/admin/anclaje' && $method === 'POST' => $this->activateAnchor($request, $session),
             $path === '/admin/anclaje' => $this->anchorsScreen($request, $session),
-            $path === '/salir' || $path === '/api/estado' || $path === '/informe' || $path === '/informe.csv'
+            $path === '/salir' || $path === '/api/estado' || $path === '/api/alternativo' || $path === '/informe' || $path === '/informe.csv'
                 || str_starts_with($path, '/admin/') || str_starts_with($path, '/recibos/') => Response::html(
                 Views::message('Método no permitido', 'Esa dirección no acepta ese método.'),
                 405,
@@ -302,6 +306,92 @@ final class App
             $request->query('marca'),
             $request->query('duplicada') === '1',
         ));
+    }
+
+    /**
+     * `POST /api/alternativo`: el terminal entrega lo que apuntó sin red.
+     *
+     * Autenticación por token de terminal (`OPENCLOCKIN_TERMINAL_TOKEN`, `Authorization:
+     * Bearer`), no por sesión: un kiosko no es una persona y no tiene contraseña que caduque.
+     * Sin token configurado la ruta no existe para nadie (503 y el motivo escrito): un
+     * endpoint de escritura abierto «por si acaso» es peor que no tenerlo.
+     *
+     * La respuesta es el acta de la entrega, marca por marca, para que el terminal pueda
+     * vaciar su cola sin adivinar: `duplicado = true` también significa «el libro ya la
+     * tiene», así que también se saca de la cola.
+     *
+     * Un evento que no se puede incorporar (persona de baja, hora imposible) va en
+     * `rechazadas` con su motivo y **no** tumba la entrega de los demás.
+     */
+    private function alternativo(Request $request): Response
+    {
+        $esperado = trim((string) getenv('OPENCLOCKIN_TERMINAL_TOKEN'));
+        if ($esperado === '') {
+            return Response::json([
+                'error' => 'registro alternativo no configurado',
+                'detalle' => 'falta OPENCLOCKIN_TERMINAL_TOKEN en la instancia',
+            ], 503);
+        }
+
+        $autorizacion = (string) ($request->header('authorization') ?? '');
+        if (preg_match('/^Bearer\s+(\S+)$/i', $autorizacion, $m) !== 1
+            || ! hash_equals($esperado, $m[1])) {
+            return Response::json(['error' => 'token de terminal inválido'], 401);
+        }
+
+        try {
+            $cuerpo = json_decode($request->body, true, 512, JSON_THROW_ON_ERROR);
+        } catch (\JsonException) {
+            return Response::json(['error' => 'el cuerpo no es JSON'], 400);
+        }
+        if (! is_array($cuerpo) || ! is_array($cuerpo['eventos'] ?? null) || $cuerpo['eventos'] === []) {
+            return Response::json(['error' => 'el cuerpo no trae eventos'], 400);
+        }
+
+        $ingesta = new IngestaAlternativa($this->pdo);
+        $aceptadas = 0;
+        $duplicadas = 0;
+        $marcas = [];
+        $rechazadas = [];
+
+        foreach ($cuerpo['eventos'] as $crudo) {
+            if (! is_array($crudo)) {
+                $rechazadas[] = ['evento' => '', 'motivo' => 'formato', 'detalle' => 'el evento no es un objeto'];
+                continue;
+            }
+            try {
+                $evento = EventoAlternativo::fromWire($crudo);
+            } catch (InvalidArgumentException $e) {
+                $rechazadas[] = [
+                    'evento' => (string) ($crudo['evento'] ?? ''),
+                    'motivo' => 'formato',
+                    'detalle' => $e->getMessage(),
+                ];
+                continue;
+            }
+
+            try {
+                $resultado = $ingesta->incorporar($evento);
+            } catch (AlternativaRechazada $e) {
+                $rechazadas[] = [
+                    'evento' => $evento->eventId,
+                    'motivo' => $e->motivo,
+                    'detalle' => $e->getMessage(),
+                ];
+                continue;
+            }
+
+            $resultado['duplicado'] ? $duplicadas++ : $aceptadas++;
+            $resultado['evento'] = $resultado['event_id'];
+            $marcas[] = $resultado;
+        }
+
+        return Response::json([
+            'aceptadas' => $aceptadas,
+            'duplicadas' => $duplicadas,
+            'marcas' => $marcas,
+            'rechazadas' => $rechazadas,
+        ]);
     }
 
     private function panel(Session $session): Response

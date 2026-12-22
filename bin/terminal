@@ -1,0 +1,159 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * php bin/terminal <orden> [opciones]
+ *
+ * El kiosko, desde la línea de órdenes: es lo mismo que corre en el terminal del centro y
+ * sirve para probarlo sin pantalla (y para operarlo por SSH cuando no arranca la interfaz).
+ *
+ * Órdenes:
+ *   reloj        sincroniza el reloj del terminal contra el servidor (o contra `--referencia=`)
+ *   fichar       toma una marca: `--persona=EMP-001 --tipo=entrada`
+ *   pendientes   lista lo apuntado y no entregado (JSON con `--json`)
+ *   sincronizar  entrega lo pendiente (es lo que corre «al volver la red»)
+ *
+ * Opciones comunes:
+ *   --dir=RUTA        almacenamiento del terminal (por omisión, `~/.openclockin/terminal`)
+ *   --centro=CODIGO   centro de trabajo de las marcas (obligatorio en `fichar`)
+ *   --device=CODIGO   nombre de este terminal (por omisión, el del host)
+ *   --servidor=URL    base de la instancia (por omisión, `OPENCLOCKIN_URL` o http://127.0.0.1:8080)
+ *   --token=…         token del terminal (mejor `OPENCLOCKIN_TERMINAL_TOKEN`)
+ *   --desfase-reloj=N simulación: el reloj del aparato va N segundos adelantado (sólo para pruebas)
+ *   --json            salida JSON
+ *
+ * `--desfase-reloj` no es una trampa: es la manera de reproducir un kiosko con el reloj mal sin
+ * tocar el reloj del host, que es lo que hay que poder demostrar (el desvío queda registrado y
+ * se declara en el registro exportado).
+ */
+
+use OpenClockIn\Terminal\ColaAlternativa;
+use OpenClockIn\Terminal\Kiosko;
+use OpenClockIn\Terminal\RedCaida;
+use OpenClockIn\Terminal\RelojTerminal;
+use OpenClockIn\Terminal\SistemaDesfasado;
+use OpenClockIn\Terminal\SistemaReal;
+use OpenClockIn\Terminal\TerminalRechazado;
+use OpenClockIn\Terminal\TransporteHttpTerminal;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$opciones = [
+    'dir' => getenv('OPENCLOCKIN_TERMINAL_DIR') ?: (getenv('HOME') ?: '.') . '/.openclockin/terminal',
+    'centro' => '',
+    'device' => gethostname() ?: 'terminal',
+    'servidor' => getenv('OPENCLOCKIN_URL') ?: 'http://127.0.0.1:8080',
+    'token' => getenv('OPENCLOCKIN_TERMINAL_TOKEN') ?: '',
+    'persona' => '',
+    'tipo' => 'entrada',
+    'referencia' => '',
+    'desfase-reloj' => '0',
+];
+$asJson = false;
+$orden = null;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if ($argument === '--json') {
+        $asJson = true;
+        continue;
+    }
+    if ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/terminal reloj|fichar|pendientes|sincronizar [--dir=RUTA] [--centro=CODIGO]\n");
+        exit(0);
+    }
+    if (preg_match('/^--([a-z-]+)=(.*)$/', $argument, $m) === 1) {
+        $opciones[$m[1]] = $m[2];
+        continue;
+    }
+    if ($orden === null && ! str_starts_with($argument, '--')) {
+        $orden = $argument;
+        continue;
+    }
+    fwrite(STDERR, "argumento desconocido: {$argument}\n");
+    exit(2);
+}
+
+if ($orden === null) {
+    fwrite(STDERR, "falta la orden: reloj, fichar, pendientes o sincronizar\n");
+    exit(2);
+}
+
+$sistema = (int) $opciones['desfase-reloj'] === 0
+    ? new SistemaReal()
+    : new SistemaDesfasado((int) $opciones['desfase-reloj']);
+
+$dir = rtrim((string) $opciones['dir'], '/');
+$reloj = new RelojTerminal($dir . '/reloj.json', $sistema);
+$cola = new ColaAlternativa($dir . '/' . ColaAlternativa::FILE);
+$transporte = new TransporteHttpTerminal((string) $opciones['servidor'], (string) $opciones['token']);
+$kiosko = new Kiosko(
+    $reloj,
+    $cola,
+    $transporte,
+    $sistema,
+    (string) $opciones['centro'],
+    (string) $opciones['device'],
+);
+
+$salida = static function (array $datos) use ($asJson): void {
+    if ($asJson) {
+        fwrite(STDOUT, json_encode($datos, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+
+        return;
+    }
+    foreach ($datos as $clave => $valor) {
+        $texto = match (true) {
+            is_bool($valor) => $valor ? 'sí' : 'no',
+            is_scalar($valor), $valor === null => (string) $valor,
+            default => (string) json_encode($valor, JSON_UNESCAPED_UNICODE),
+        };
+        fwrite(STDOUT, sprintf("%-22s %s\n", $clave . ':', $texto));
+    }
+};
+
+try {
+    if ($orden === 'reloj') {
+        $referencia = $opciones['referencia'] !== ''
+            ? OpenClockIn\Instant::fromCanonical((string) $opciones['referencia'])
+            : $transporte->referenciaDelServidor();
+        $salida(['reloj' => 'sincronizado'] + $reloj->sincronizar($referencia));
+        exit(0);
+    }
+
+    if ($orden === 'fichar') {
+        if ((string) $opciones['centro'] === '') {
+            fwrite(STDERR, "falta --centro=CODIGO para fichar\n");
+            exit(2);
+        }
+        $salida(['marca' => $opciones['tipo']] + $kiosko->capturar((string) $opciones['persona'], libro((string) $opciones['tipo'])));
+        exit(0);
+    }
+
+    if ($orden === 'pendientes') {
+        $pendientes = $kiosko->pendientes();
+        $salida(['pendientes' => count($pendientes), 'marcas' => $pendientes]);
+        exit(0);
+    }
+
+    if ($orden === 'sincronizar') {
+        $salida($kiosko->sincronizar());
+        exit(0);
+    }
+} catch (RedCaida $e) {
+    fwrite(STDERR, $e->getMessage() . "\n");
+    exit(75);
+} catch (TerminalRechazado $e) {
+    fwrite(STDERR, $e->getMessage() . "\n");
+    exit(77);
+}
+
+fwrite(STDERR, "orden desconocida: {$orden}\n");
+exit(2);
+
+/** Acepta `entrada` y `in`: la interfaz y el libro dicen lo mismo con dos nombres. */
+function libro(string $tipo): string
+{
+    return OpenClockIn\TipoMarca::kindOf(trim($tipo)) ?? trim($tipo);
+}

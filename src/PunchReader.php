@@ -124,6 +124,10 @@ final class PunchReader
                     to_char(p.occurred_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS occurred_at,
                     (s.uid IS NOT NULL)::int AS sealed,
                     s.level AS seal_level,
+                    alt.offset_seconds AS desfase_segundos,
+                    alt.canal AS alt_canal,
+                    alt.device_code AS alt_device,
+                    to_char(alt.incorporated_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS"Z"\') AS alt_incorporado_en,
                     (SELECT a.state
                        FROM anchor a
                       WHERE a.punch_uid = p.uid
@@ -133,6 +137,7 @@ final class PunchReader
                FROM punch p
                JOIN worker w ON w.uid = p.worker_id
                LEFT JOIN seal s ON s.punch_uid = p.uid
+               LEFT JOIN punch_alternativo alt ON alt.punch_uid = p.uid
               WHERE w.code = :code
               ORDER BY p.occurred_at DESC
               LIMIT ' . $limit
@@ -148,6 +153,11 @@ final class PunchReader
             'sealed' => (int) $row['sealed'] === 1,
             'seal_level' => $row['seal_level'] === null ? null : (string) $row['seal_level'],
             'anchor_state' => $row['anchor_state'] === null ? null : (string) $row['anchor_state'],
+            'alternativa' => (string) $row['origin'] === 'alternativo',
+            'desfase_segundos' => $row['desfase_segundos'] === null ? null : (int) $row['desfase_segundos'],
+            'alt_canal' => $row['alt_canal'] === null ? null : (string) $row['alt_canal'],
+            'alt_device' => $row['alt_device'] === null ? null : (string) $row['alt_device'],
+            'alt_incorporado_en' => $row['alt_incorporado_en'] === null ? null : (string) $row['alt_incorporado_en'],
         ], $statement->fetchAll());
     }
 

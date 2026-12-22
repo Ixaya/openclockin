@@ -1,0 +1,78 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/**
+ * php bin/alternativo-import --fichero=ruta [--secreto=…] [--json]
+ *
+ * Importa un fichero de contingencia (CSV o JSON firmado) al libro.
+ *
+ * Es el camino para un centro que no tiene terminal propio: alguien llena la hoja, la firma con
+ * el secreto compartido y aquí se incorpora. La idempotencia es la misma que la del kiosko
+ * (identificador de evento), así que importar dos veces el mismo fichero no duplica nada: la
+ * segunda vez todo sale como «duplicado descartado».
+ *
+ * El secreto se lee de `--secreto=` o de `OPENCLOCKIN_CONTINGENCIA_SECRETO`. Sin secreto el
+ * fichero se importa, pero el acta dice que la firma **no** se pudo verificar: no se finge.
+ */
+
+use OpenClockIn\Alternativo\AlternativaRechazada;
+use OpenClockIn\Alternativo\ImportadorContingencia;
+use OpenClockIn\Db;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$fichero = null;
+$secreto = getenv('OPENCLOCKIN_CONTINGENCIA_SECRETO') ?: null;
+$asJson = false;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if (str_starts_with($argument, '--fichero=')) {
+        $fichero = substr($argument, 10);
+        continue;
+    }
+    if (str_starts_with($argument, '--secreto=')) {
+        $secreto = substr($argument, 10);
+        continue;
+    }
+    if ($argument === '--json') {
+        $asJson = true;
+        continue;
+    }
+    if ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/alternativo-import --fichero=RUTA [--secreto=SECRETO] [--json]\n");
+        exit(0);
+    }
+    fwrite(STDERR, "argumento desconocido: {$argument}\n");
+    exit(2);
+}
+
+if ($fichero === null || $fichero === '') {
+    fwrite(STDERR, "falta --fichero=RUTA\n");
+    exit(2);
+}
+
+$contenido = @file_get_contents($fichero);
+if ($contenido === false) {
+    fwrite(STDERR, "no se pudo leer el fichero: {$fichero}\n");
+    exit(2);
+}
+
+try {
+    $acta = ImportadorContingencia::withPdo(Db::fromEnv())->importar($contenido, $secreto);
+} catch (AlternativaRechazada $e) {
+    fwrite(STDERR, 'rechazado: ' . $e->getMessage() . "\n");
+    exit(1);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+
+if ($asJson) {
+    fwrite(STDOUT, json_encode($acta, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+} else {
+    fwrite(STDOUT, ImportadorContingencia::acta($acta));
+}
+
+exit($acta['rechazadas'] === [] ? 0 : 3);

@@ -4,8 +4,9 @@ Lo que hoy sirve PHP: sesión, entrada y salida, alta de personas y centros, el 
 (`POST /fichar`, que escribe en el libro por `Ledger::appendPunch()`), el estado que pinta
 la pantalla (`GET /api/estado`), el informe de horas del periodo con su CSV
 (`GET /informe`, `GET /informe.csv`), el recibo descargable de una marca
-(`GET /recibos/<punch_uid>`) y la corrección de marcas con autor y motivo
-(`GET`/`POST /corregir-marca`). El terminal por PIN y el sellado son de otras piezas; esta
+(`GET /recibos/<punch_uid>`), la corrección de marcas con autor y motivo
+(`GET`/`POST /corregir-marca`) y la entrega de las marcas tomadas sin red
+(`POST /api/alternativo`, `docs/ALTERNATIVO.md`). El terminal por PIN y el sellado son de otras piezas; esta
 capa deja el sitio donde encajan.
 
 ## Cómo se sirve
@@ -40,6 +41,7 @@ así que `composer install` puede exigir `--ignore-platform-req=ext-pdo_pgsql`.
 | `GET` | `/fichar` | sesión | Página de fichaje sin JavaScript: turno abierto, botones y confirmación de la marca. |
 | `POST` | `/fichar` | sesión | Ficha: `_csrf`, `_idem`, `tipo` y, opcional, `centro`. `303` → `/fichar?marca=<id>`. |
 | `GET` | `/api/estado` | público (identidad si hay sesión) | Todo lo que pinta una pantalla, con el contrato de `web/docs/API-CONTRACT.md`. Admite `?marca=<id>` y `?centro=<code>`. |
+| `POST` | `/api/alternativo` | token de terminal (`Authorization: Bearer`) | Entrega las marcas tomadas sin red (Disposición Séptima fracción VI). Sin `OPENCLOCKIN_TERMINAL_TOKEN` contesta `503`; token inválido, `401`. Idempotente por identificador de evento: `duplicado = true` significa «ya estaba y no se ha creado nada». Ver `docs/ALTERNATIVO.md`. |
 | `GET` | `/panel` | sesión | Resumen por rol y, si la cuenta tiene persona enlazada, sus últimas 10 marcas. |
 | `GET` | `/marcas` | sesión | Marcas. `?worker_code=` sólo para supervisor y administrador. |
 | `GET` | `/informe` | sesión | Informe de horas e incidencias del periodo. `?desde=&hasta=` o `?periodo=semana\|quincena\|mes`; `?centro=` y `?trabajador=` acotan. |
@@ -270,12 +272,16 @@ aritmética es UTC.
   dobles sólo cuando el campo las necesita. Se separa con `;` para que la coma pueda ser el
   decimal y Excel en español abra las columnas sin asistente.
 - Cabeceras en español, en este orden:
-  `tipo_fila;codigo_trabajador;nombre;centro;dia;entrada;salida;comida_minutos;pausa_minutos;trabajado_hhmm;horas;incidencias`.
+  `tipo_fila;codigo_trabajador;nombre;centro;dia;entrada;salida;comida_minutos;pausa_minutos;trabajado_hhmm;horas;incidencias;marcas_alternativas;desfase_alternativo_minutos`.
 - `tipo_fila` es `dia` (una fila por trabajador y día del periodo, incluidas las incidencias) o
   `total` (una por trabajador, con `dia` vacío y el total del periodo). `horas` es la columna que
   se suma en la hoja de cálculo.
 - `incidencias` de una fila lleva una o varias, separadas por ` | `, con su etiqueta
   (`jornada incompleta`, `marca faltante`, `día sin marca`) y el detalle.
+- `marcas_alternativas` y `desfase_alternativo_minutos` declaran cuántas marcas del día se
+  tomaron sin red y cuál fue el desvío conocido peor del reloj del terminal (vacío = ninguna o
+  desvío desconocido). Es lo que hace que el registro exportado distinga una marca alternativa
+  de una marca en línea (`docs/ALTERNATIVO.md`).
 - Cabeceras HTTP: `Content-Type: text/csv; charset=UTF-8; header=present` y
   `Content-Disposition: attachment; filename="informe-<desde>_<hasta>.csv"`.
 

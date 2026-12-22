@@ -96,12 +96,15 @@ final class Informe
                s.code AS site_code,
                to_char(p.shift_date, 'YYYY-MM-DD') AS dia,
                p.kind,
+               p.origin,
+               alt.offset_seconds AS desfase_segundos,
                (EXTRACT(EPOCH FROM p.occurred_at) * 1000000)::bigint AS us,
                to_char(p.occurred_at AT TIME ZONE s.timezone, 'HH24:MI') AS hora_local
           FROM punch p
           JOIN worker w ON w.uid = p.worker_id
           JOIN site s ON s.uid = p.site_id
           LEFT JOIN punch_correction c ON c.corrects_uid = p.uid
+          LEFT JOIN punch_alternativo alt ON alt.punch_uid = p.uid
          WHERE c.uid IS NULL
            AND p.shift_date >= :desde
            AND p.shift_date <= :hasta
@@ -192,6 +195,7 @@ final class Informe
         $trabajadores = [];
         $totalSegundos = 0;
         $totalIncidencias = 0;
+        $totalAlternativas = 0;
 
         foreach ($nombres as $code => $nombre) {
             $porDia = [];
@@ -202,6 +206,7 @@ final class Informe
             $dias = [];
             $segundos = 0;
             $incidencias = 0;
+            $alternativasDelTrabajador = 0;
 
             foreach (self::dias($desde, $hasta) as $dia) {
                 if (! isset($porDia[$dia])) {
@@ -219,6 +224,9 @@ final class Informe
                             'tipo' => self::INCIDENCIA_DIA_SIN_MARCA,
                             'detalle' => 'sin ninguna marca vigente en el día',
                         ]],
+                        'marcas_alternativas' => 0,
+                        'desfase_alternativo_minutos' => null,
+                        'alternativas_detalle' => [],
                     ];
                     $incidencias++;
 
@@ -226,6 +234,7 @@ final class Informe
                 }
 
                 $calculado = self::dia($porDia[$dia]);
+                $alternativas = self::alternativas($porDia[$dia]);
                 $segundos += $calculado['segundos'];
                 $incidencias += count($calculado['incidencias']);
 
@@ -240,7 +249,11 @@ final class Informe
                     'hhmm' => self::hhmm($calculado['segundos']),
                     'horas' => self::horas($calculado['segundos']),
                     'incidencias' => $calculado['incidencias'],
+                    'marcas_alternativas' => $alternativas['cuenta'],
+                    'desfase_alternativo_minutos' => $alternativas['desfase_minutos'],
+                    'alternativas_detalle' => $alternativas['detalle'],
                 ];
+                $alternativasDelTrabajador += $alternativas['cuenta'];
             }
 
             $conMarca = count(array_filter($dias, static fn (array $d): bool => $d['centros'] !== ''));
@@ -255,11 +268,13 @@ final class Informe
                 'hhmm' => self::hhmm($segundos),
                 'horas' => self::horas($segundos),
                 'incidencias' => $incidencias,
+                'marcas_alternativas' => $alternativasDelTrabajador,
                 'dias' => $dias,
             ];
 
             $totalSegundos += $segundos;
             $totalIncidencias += $incidencias;
+            $totalAlternativas += $alternativasDelTrabajador;
         }
 
         return [
@@ -275,7 +290,56 @@ final class Informe
                 'dias' => count(self::dias($desde, $hasta)),
                 'incidencias' => $totalIncidencias,
                 'segundos' => $totalSegundos,
+                'marcas_alternativas' => $totalAlternativas,
             ],
+        ];
+    }
+
+    /**
+     * Qué parte de un día vino por el registro alternativo.
+     *
+     * No es un adorno: la Disposición Séptima fracción VI obliga a conservar la hora original y
+     * a poder decir que esa marca se tomó sin red. El informe lo declara en la propia fila del
+     * día (`marcas_alternativas`, `desfase_alternativo_minutos`) y con el detalle de cada marca,
+     * para que quien lea el registro exportado no tenga que adivinar cuál es cuál.
+     *
+     * El desvío que se declara es el **conocido** del reloj del terminal; si no había referencia
+     * de reloj, es `null` y el detalle dice «desvío desconocido» en vez de un cero que mentiría.
+     *
+     * @param list<array{kind: string, hora: string, origin: string, desfase_segundos: int|null}> $marcas
+     * @return array{cuenta: int, desfase_minutos: int|null, detalle: list<string>}
+     */
+    private static function alternativas(array $marcas): array
+    {
+        $cuenta = 0;
+        $peor = null;
+        $detalle = [];
+
+        foreach ($marcas as $marca) {
+            if (($marca['origin'] ?? '') !== 'alternativo') {
+                continue;
+            }
+            $cuenta++;
+            $desfase = $marca['desfase_segundos'] ?? null;
+            if ($desfase === null) {
+                $detalle[] = sprintf('%s %s (alternativa, desvío desconocido)', $marca['hora'], $marca['kind']);
+
+                continue;
+            }
+            $peor = $peor === null ? abs($desfase) : max($peor, abs($desfase));
+            $detalle[] = sprintf(
+                '%s %s (alternativa, reloj del terminal %s %s min)',
+                $marca['hora'],
+                $marca['kind'],
+                $desfase > 0 ? 'adelantado' : 'atrasado',
+                number_format(abs($desfase) / 60, 1, ',', ''),
+            );
+        }
+
+        return [
+            'cuenta' => $cuenta,
+            'desfase_minutos' => $peor === null ? null : (int) round($peor / 60),
+            'detalle' => $detalle,
         ];
     }
 
@@ -321,6 +385,8 @@ final class Informe
                     (string) $dia['hhmm'],
                     (string) $dia['horas'],
                     self::incidenciasCsv($dia['incidencias']),
+                    (string) $dia['marcas_alternativas'],
+                    $dia['desfase_alternativo_minutos'] === null ? '' : (string) $dia['desfase_alternativo_minutos'],
                 ]);
             }
 
@@ -340,6 +406,8 @@ final class Informe
                     (int) $trabajador['incidencias'] === 1 ? '%d incidencia' : '%d incidencias',
                     $trabajador['incidencias'],
                 ),
+                (string) $trabajador['marcas_alternativas'],
+                '',
             ]);
         }
 
@@ -364,6 +432,8 @@ final class Informe
         'trabajado_hhmm',
         'horas',
         'incidencias',
+        'marcas_alternativas',
+        'desfase_alternativo_minutos',
     ];
 
     /** Segundos → `HH:MM`, truncando a minutos. Es una duración, no una hora del día. */
@@ -448,6 +518,8 @@ final class Informe
                 'us' => (int) $row['us'],
                 'hora' => (string) $row['hora_local'],
                 'centro' => (string) $row['site_code'],
+                'origin' => (string) $row['origin'],
+                'desfase_segundos' => $row['desfase_segundos'] === null ? null : (int) $row['desfase_segundos'],
             ];
         }
 

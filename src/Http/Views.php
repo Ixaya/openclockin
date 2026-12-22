@@ -664,13 +664,46 @@ final class Views
                 . '<td>' . self::e($punch['occurred_at']) . '</td>'
                 . '<td>' . self::e(self::TIPOS[$punch['kind']] ?? $punch['kind']) . '</td>'
                 . '<td>' . self::e($punch['worker_code']) . '</td>'
-                . '<td>' . self::e($punch['origin']) . '</td>'
+                . '<td>' . self::origenDeMarca($punch) . '</td>'
                 . '<td>' . self::e(self::nivelDeMarca($punch)) . '</td>'
                 . '</tr>';
         }
 
         return '<table><thead><tr><th>Instante (UTC)</th><th>Marca</th><th>Trabajador</th><th>Origen</th><th>Nivel de prueba</th></tr></thead>'
             . '<tbody>' . $rows . '</tbody></table>';
+    }
+
+    /**
+     * El origen de la marca, en pantalla. Una marca alternativa no puede parecer una marca en
+     * línea: se dice que se tomó sin red, de dónde vino y, si se conoce, cuánto se desviaba el
+     * reloj del terminal. Y se dice la hora original, que es la que vale.
+     *
+     * @param array<string, mixed> $punch
+     */
+    private static function origenDeMarca(array $punch): string
+    {
+        $origin = (string) ($punch['origin'] ?? '');
+        if (($punch['alternativa'] ?? false) !== true && $origin !== 'alternativo') {
+            return self::e($origin);
+        }
+
+        $desfase = $punch['desfase_segundos'] ?? null;
+        $canal = $punch['alt_canal'] ?? null;
+        $nota = match (true) {
+            $desfase === null => 'desvío del reloj: desconocido (el terminal no tenía referencia)',
+            (int) $desfase === 0 => 'reloj del terminal sin desvío medido',
+            default => sprintf(
+                'reloj del terminal %s %s min',
+                (int) $desfase > 0 ? 'adelantado' : 'atrasado',
+                number_format(abs((int) $desfase) / 60, 1, ',', ''),
+            ),
+        };
+
+        return '<strong class="marca-alternativa">alternativa</strong>'
+            . '<span class="nota"> · sin red, por ' . self::e((string) ($canal ?? 'kiosco'))
+            . ' · hora original conservada · ' . self::e($nota)
+            . ($punch['alt_incorporado_en'] ?? null ? ' · incorporada ' . self::e((string) $punch['alt_incorporado_en']) : '')
+            . '</span>';
     }
 
     /**
