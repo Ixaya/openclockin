@@ -24,10 +24,12 @@ use InvalidArgumentException;
  * proveedor (`SealingProvider::level()`) y se copia a la evidencia al emitirla. Un recibo se lee
  * años después, cuando la configuración ya cambió, así que el nivel viaja con la prueba.
  *
- * Los textos de `STATEMENTS` son los que hoy imprime el recibo; los definitivos los redacta
- * `compliance` (ver `PENDING_REVIEW` al final). Mientras no lleguen, cada frase dice lo que
- * acredita y —cuando toca— lo que **no** acredita, porque callar eso es el defecto de producto
- * que esta pieza existe para evitar.
+ * Los textos de `STATEMENTS` y la nota del recibo los entregó `compliance` el 22-dic-2026
+ * (tarjeta `t_e5b85244`; la entrega es la carpeta `openclockin-legal-v1.2-niveles-2026-12-22`).
+ * Cada frase dice lo que acredita y —cuando toca— lo que **no** acredita, porque callar eso es
+ * el defecto de producto que esta pieza existe para evitar. **Ninguna está revisada por un
+ * abogado**: la revisión se pide con identificador desde esa entrega (`RL-NIV-…`) y hasta que
+ * llegue, el estado de estos textos es «pendiente».
  */
 final class SealLevel
 {
@@ -54,42 +56,49 @@ final class SealLevel
     public const STATEMENTS = [
         self::PSC_NOM151 => [
             'label' => 'constancia de conservación NOM-151',
-            'statement' => 'Constancia de conservación NOM-151: la emitió un prestador de servicios de certificación acreditado por la Secretaría de Economía (token RFC 3161).',
+            'statement' => 'Constancia de conservación NOM-151: token de sellado de tiempo (RFC 3161) emitido por un prestador de servicios de certificación acreditado por la Secretaría de Economía. Acredita que este documento existía con este contenido desde la hora que indica y que no ha cambiado después. Que la persona estuviera en el centro a esa hora lo sostiene el registro del libro, no el token.',
             'attests_third_party' => true,
         ],
         self::PUBLIC_ANCHOR => [
             'label' => 'anclaje público',
-            // La frase que exige la tarjeta, palabra por palabra: acredita existencia y dice
-            // expresamente que no es una constancia.
-            'statement' => 'Anclaje público: acredita existencia desde la fecha de la prueba; no es una constancia NOM-151, porque no la emite un prestador acreditado.',
+            // La frase que exige la tarjeta: acredita existencia desde el instante del anclaje,
+            // dice que no acredita la presencia de la persona y conserva la negación
+            // «no es una constancia NOM-151», palabra por palabra (la protege una prueba).
+            'statement' => 'Anclaje público: la huella SHA-256 de este documento está publicada en una cadena pública de bloques o en un registro de transparencia abierto. Acredita que el documento existía en el instante del anclaje y que no ha cambiado desde entonces. No acredita que la persona estuviera en el centro a la hora marcada —eso lo sostiene el registro del libro— y no es una constancia NOM-151, porque no la emite un prestador de servicios de certificación acreditado.',
             'attests_third_party' => true,
         ],
         self::SELF_SIGNED => [
             'label' => 'sello propio',
-            'statement' => 'Sello propio de la instalación: acredita que el documento no ha cambiado desde que se selló, pero no lo refrenda un tercero independiente.',
+            'statement' => 'Sello propio: lo firmó esta instalación con la clave del cliente, así que no lo refrenda un tercero. Acredita que el documento no ha cambiado desde que se selló, siempre que se compruebe con la clave pública que el cliente haya publicado; la hora que marca es la del servidor y no la respalda nadie de fuera de la organización.',
             'attests_third_party' => false,
         ],
         self::TEST => [
             'label' => 'sello de pruebas',
-            'statement' => 'Sello de pruebas: lo emitió una autoridad de sellado de demostración. No acredita nada ante un tercero.',
+            'statement' => 'Sello de pruebas: lo emitió la autoridad de sellado de la demostración, no un prestador de servicios de certificación. Sirve para enseñar el producto y comprobar la instalación; no acredita nada ante un tercero y no debe usarse como prueba.',
             'attests_third_party' => false,
         ],
     ];
 
     /**
-     * Textos pendientes de la redacción de `compliance`. Se dejan aquí, a la vista, en vez de
-     * escondidos en el código: si una pantalla o un recibo usa uno de estos textos, este arreglo
-     * es la lista de lo que falta por revisar.
+     * La nota que acompaña a la prueba de anclaje dentro del recibo, junto al nivel
+     * (`anchors[].note`). Dice lo que el lector puede hacer con el paquete —comprobarlo sin
+     * confiar en nosotros— y qué significa que todavía no haya bloque.
+     */
+    public const RECEIPT_NOTE = 'Esta prueba lleva sólo la huella SHA-256 del documento —ningún dato de la persona— y se comprueba sin nuestro sistema y sin conexión. Mientras esté «pendiente de bloque», el anclaje ya se envió pero el instante todavía no se puede afirmar.';
+
+    /**
+     * Lo que queda pendiente sobre estos textos, a la vista.
+     *
+     * Los cuatro textos y la nota del recibo los entregó `compliance` el 22-dic-2026: no queda
+     * ninguno por redactar. Lo que falta es la **revisión del abogado**, que se pide con
+     * identificador (`RL-NIV-01` a `RL-NIV-10`) desde la entrega
+     * `openclockin-legal-v1.2-niveles-2026-12-22/` (`PREGUNTAS-ABOGADO-v1.2.md`); tres
+     * identificadores (`AC-NIV-01` a `AC-NIV-03`) son comprobaciones del equipo y una de ellas
+     * bloquea esa revisión. Ninguna frase de esta clase está revisada por un abogado.
      *
      * @var array<string, string>
      */
-    public const PENDING_REVIEW = [
-        'psc_nom151.statement' => 'compliance: frase definitiva de la constancia (hoy dice lo que acredita, en lenguaje llano).',
-        'public_anchor.statement' => 'compliance: frase definitiva del anclaje; la negación «no es una constancia NOM-151» es requisito de producto y no se puede quitar.',
-        'self_signed.statement' => 'compliance: frase definitiva del sello propio.',
-        'test.statement' => 'compliance: frase definitiva del sello de pruebas.',
-        'anchor.receipt_note' => 'compliance: nota que acompaña a la prueba dentro del recibo, junto al nivel.',
-    ];
+    public const PENDING_REVIEW = [];
 
     /** @throws InvalidArgumentException si el nivel no es uno de los cuatro */
     public static function assertKnown(string $level): string
@@ -129,8 +138,20 @@ final class SealLevel
     }
 
     /**
+     * La nota que acompaña a la prueba de anclaje dentro del recibo. No se repite por nivel:
+     * es la misma para cualquier anclaje y no lleva datos de nadie.
+     */
+    public static function receiptNote(): string
+    {
+        return self::RECEIPT_NOTE;
+    }
+
+    /**
      * Lo que se le enseña al administrador cuando duda entre niveles: cuatro líneas, ni una
      * palabra más. Se usa en la pantalla de anclaje y en el mensaje de error de la activación.
+     *
+     * Cada frase empieza por el nombre del nivel, así que la línea no lo repite: decir
+     * «sello de pruebas — Sello de pruebas: …» era ruido en la pantalla.
      *
      * @return list<string>
      */
@@ -138,7 +159,9 @@ final class SealLevel
     {
         $lines = [];
         foreach (self::ALL as $level) {
-            $lines[] = sprintf('%s — %s', self::STATEMENTS[$level]['label'], self::STATEMENTS[$level]['statement']);
+            $label = self::STATEMENTS[$level]['label'];
+            $statement = self::STATEMENTS[$level]['statement'];
+            $lines[] = stripos($statement, $label) === 0 ? $statement : sprintf('%s — %s', $label, $statement);
         }
 
         return $lines;

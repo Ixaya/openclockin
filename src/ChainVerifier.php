@@ -272,6 +272,7 @@ final class ChainVerifier
             'detail' => '',
             'kind' => $kind,
             'level' => $level,
+            'note' => $this->stringField($anchor, 'note'),
             'provider_code' => $this->stringField($anchor, 'provider_code'),
             'state' => $state,
             'statement' => $this->stringField($anchor, 'statement'),

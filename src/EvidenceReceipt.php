@@ -42,7 +42,7 @@ final class EvidenceReceipt
      * @var array{gen_time: string, occurred_at: string}
      */
     public const ATTESTED = [
-        'gen_time' => 'instante en que el PSC emitió la constancia: el sello prueba que este documento existía con este contenido desde entonces, no que la persona estuviera ahí a la hora marcada',
+        'gen_time' => 'instante en que se emitió el sello: prueba que este documento existía con este contenido desde entonces, no que la persona estuviera ahí a la hora marcada',
         'occurred_at' => 'instante que el servidor asignó a la marca; lo que lo protege es el registro del libro append-only, no el sello',
     ];
 

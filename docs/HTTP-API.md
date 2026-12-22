@@ -317,9 +317,10 @@ en papel y lo pueda comprobar **sin nuestra base y sin nuestra red**.
       "anchored_at": "2026-12-22T14:17:09Z", "attested_at": null,
       "digest": "<el mismo sha256 de record>",
       "headers": {}, "kind": "opentimestamps", "level": "public_anchor",
+      "note": "Esta prueba lleva sólo la huella SHA-256 del documento …",
       "proof": "<base64 del .ots>", "proof_sha256": "…",
       "provider_code": "opentimestamps-pool", "state": "pending",
-      "statement": "Anclaje público: acredita existencia desde …; no es una constancia NOM-151, …"
+      "statement": "Anclaje público: la huella SHA-256 de este documento … no es una constancia NOM-151, …"
     }
   ]
 }
@@ -328,16 +329,17 @@ en papel y lo pueda comprobar **sin nuestra base y sin nuestra red**.
   `seal` es `null` mientras la marca no tenga constancia: el recibo se sirve igual y se
   verifica como «marca sin constancia», no como error. `seal.level` dice qué nivel tiene ese
   token (`psc_nom151` o `test`), y `anchors` (lista, puede ir vacía) lleva las pruebas de
-  anclaje público con su nivel (`public_anchor`), su estado (`pending` / `confirmed`) y la
-  frase que las presenta: un anclaje público **nunca** se presenta como constancia
+  anclaje público con su nivel (`public_anchor`), su estado (`pending` / `confirmed`), la
+  frase que las presenta (`statement`) y una nota que explica cómo comprobarla sin nosotros
+  (`note`): un anclaje público **nunca** se presenta como constancia
   (`docs/ANCHORING.md`).
 
 - **Las dos horas, y qué acredita cada una.** El bloque `record.occurred_at` es el instante
   que el servidor asignó a la marca: lo que lo protege es el registro del libro append-only,
-  no el sello. `seal.gen_time` es cuándo el PSC emitió la constancia: el sello prueba que el
-  documento existía **con ese contenido desde entonces**, no que la persona estuviera ahí a
-  la hora marcada. Las dos frases viajan en `attests` y se imprimen al verificar; sin esa
-  distinción el recibo miente por omisión.
+  no el sello. `seal.gen_time` es cuándo se emitió el sello —el PSC, o la TSA de pruebas si el
+  nivel es `test`—: prueba que el documento existía **con ese contenido desde entonces**, no
+  que la persona estuviera ahí a la hora marcada. Las dos frases viajan en `attests` y se
+  imprimen al verificar; sin esa distinción el recibo miente por omisión.
 - **El token se entrega tal cual llegó** del PSC (A.4.1): no se reescribe ni se reserializa.
 - **Verificación**: `bin/verify-receipt <recibo.json> --cafile <psc-ca.pem>`, en cualquier
   máquina, sin PostgreSQL. Detalle en `docs/EVIDENCE.md` §5.1.

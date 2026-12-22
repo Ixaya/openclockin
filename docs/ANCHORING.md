@@ -31,10 +31,13 @@ así que el nivel viaja con la prueba. Las dos bases de datos que lo sostienen:
   nacer con nivel de anclaje (`seal_level_is_not_an_anchor`).
 * `anchor.level` sólo admite `public_anchor` (`anchor_level_is_public`).
 
-Los textos de cada nivel viven en `SealLevel::STATEMENTS` y están **pendientes de la redacción de
-`compliance`**: la lista de lo que falta está en `SealLevel::PENDING_REVIEW`, a la vista, en vez
-de escondida en el código. La frase «no es una constancia NOM-151» es un requisito de producto y
-no se puede quitar de la presentación del anclaje.
+Los textos de cada nivel viven en `SealLevel::STATEMENTS` y la nota que acompaña a la prueba
+dentro del recibo, en `SealLevel::RECEIPT_NOTE`. Los redactó `compliance` (tarjeta `t_e5b85244`) y
+**están pendientes de la revisión del abogado**, que se pide con identificador (`RL-NIV-…`) desde
+la entrega `openclockin-legal-v1.2-niveles-2026-12-22` de `compliance`. `SealLevel::PENDING_REVIEW` está
+vacía porque **no falta ningún texto por escribir**, no porque estén validados. La frase «no es una
+constancia NOM-151» es un requisito de producto y no se puede quitar de la presentación del
+anclaje.
 
 ## 2 · La misma interfaz que el conectador RFC 3161
 
@@ -132,6 +135,7 @@ degrada a «verificado».
 ```
 "seal":    { "level": "test", "token": "…", "gen_time": "…" }
 "anchors": [ { "level": "public_anchor", "kind": "opentimestamps", "state": "pending",
+               "note": "Esta prueba lleva sólo la huella SHA-256 …",
                "proof": "…", "statement": "Anclaje público: … no es una constancia NOM-151" } ]
 ```
 
@@ -163,7 +167,9 @@ mismo y exige la confirmación por escrito para activar.
 
 * **PSC real**: sigue sin contratarse. Los ensayos de PSC usan una TSA local de pruebas y el nivel
   lo dice (`test`). Un anclaje público no sustituye a ese contrato, y este documento no lo sugiere.
-* **Textos de `compliance`**: `SealLevel::PENDING_REVIEW` lista las frases que faltan por revisar.
+* **Textos**: escritos y aplicados en `SealLevel`; falta la **revisión del abogado** (preguntas
+  `RL-NIV-…` en la entrega de `compliance`). Ningún texto de este producto está validado por un
+  abogado, y este documento no lo sugiere.
 * **Varios calendarios por proveedor**: la implementación sabe fundir pruebas de varios calendarios
   (`OtsProof::merge`), pero el registro guarda un endpoint por fila y sólo hay un anclaje activo por
   tipo. Si se quiere redundancia de calendarios, es una decisión de producto (una fila por

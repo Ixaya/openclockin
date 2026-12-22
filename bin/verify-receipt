@@ -202,6 +202,11 @@ foreach ($report['anchors'] ?? [] as $anchor) {
         (string) ($anchor['state'] ?? '?'),
     );
     printf("             nivel: %s\n", (string) ($anchor['statement'] ?? $anchor['level'] ?? '?'));
+    if (($anchor['note'] ?? '') !== '') {
+        foreach (explode("\n", wordwrap((string) $anchor['note'], 94, "\n", false)) as $line) {
+            printf("             %s\n", $line);
+        }
+    }
     printf("             acreditado desde: %s\n", (string) ($anchor['attested_at'] ?? 'todavía sin bloque'));
     if (($anchor['detail'] ?? '') !== '') {
         printf("             %s\n", (string) $anchor['detail']);

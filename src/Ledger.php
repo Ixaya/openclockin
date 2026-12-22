@@ -299,6 +299,7 @@ final class Ledger
                 'headers' => (object) $a['headers'],
                 'kind' => $a['kind'],
                 'level' => $a['level'],
+                'note' => SealLevel::receiptNote(),
                 'proof' => $a['proof_b64'],
                 'proof_sha256' => $a['proof_sha256'],
                 'provider_code' => $a['provider_code'],
