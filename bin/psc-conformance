@@ -1,0 +1,198 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * php bin/psc-conformance --provider=<code> [--json]
+ *
+ * Prueba de conformidad de un proveedor de sellado: sella un registro **sintético** contra
+ * su entorno de pruebas y comprueba el token con `openssl ts -verify` usando la cadena CA de
+ * ese proveedor. Guarda el resultado y la fecha en su fila.
+ *
+ * Es la puerta de producción. Un proveedor sin esta prueba aprobada no se puede activar
+ * (`bin/seal-provider --activate=<code>` lo rechaza, y el trigger de la base también): sin
+ * haber sellado algo de verdad contra su endpoint no se sabe si el endpoint contesta, si la
+ * política que anuncia es la que emite ni si la cadena que nos dio valida su firma.
+ *
+ * Qué NO se prueba aquí, y se dice: no se manda ningún dato de nadie. Lo único que viaja es
+ * el SHA-256 de una cadena sintética y un nonce, así que la prueba se puede correr contra el
+ * entorno de pruebas de un prestador sin darle información de ningún cliente.
+ *
+ * Códigos de salida:
+ *   0  conforme, y queda registrado
+ *   1  no conforme (el token no verifica, el endpoint no contesta, la cadena no es la suya…)
+ *   2  el proveedor no se puede probar así (es de producción, le falta la cadena, no hay base)
+ *   3  uso incorrecto o proveedor desconocido
+ */
+
+use OpenClockIn\Db;
+use OpenClockIn\OpensslTimestamp;
+use OpenClockIn\Seal\ProviderRefused;
+use OpenClockIn\Seal\ProviderRegistry;
+use OpenClockIn\Seal\TransportRefused;
+use OpenClockIn\Uuid;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$providerCode = null;
+$asJson = false;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if (str_starts_with($argument, '--provider=')) {
+        $providerCode = substr($argument, 11);
+    } elseif ($argument === '--json') {
+        $asJson = true;
+    } elseif ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/psc-conformance --provider=<code> [--json]\n");
+        exit(0);
+    } else {
+        fwrite(STDERR, "argumento desconocido: {$argument}\n");
+        exit(3);
+    }
+}
+
+if ($providerCode === null || $providerCode === '') {
+    fwrite(STDERR, "uso: bin/psc-conformance --provider=<code> [--json]\n");
+    exit(3);
+}
+
+try {
+    $pdo = Db::fromEnv();
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: no se pudo conectar a la base: ' . $e->getMessage() . "\n");
+    exit(2);
+}
+
+$registry = ProviderRegistry::fromEnvironment($pdo);
+$row = $registry->row($providerCode);
+
+if ($row === null) {
+    fwrite(STDERR, 'error: no hay ningún proveedor registrado con el código "' . $providerCode . "\"\n");
+    fwrite(STDERR, "       regístrelo antes con bin/seal-provider --add=<fichero.json> --list\n");
+    exit(3);
+}
+
+// El entorno de producción de un PSC no se usa para pruebas: el registro sintético también
+// es un sello, y no se gasta el entorno real en comprobar que el real funciona. Se prueba
+// su entorno de pruebas (misma identidad de prestador, otro endpoint).
+if ($row['environment'] !== ProviderRegistry::ENVIRONMENT_TEST) {
+    fwrite(STDERR, sprintf(
+        "no se puede probar \"%s\": es un proveedor de %s y la conformidad se corre contra el entorno de "
+        . "pruebas del prestador (mismo psc_code \"%s\", environment=test)\n",
+        $providerCode,
+        (string) $row['environment'],
+        (string) $row['psc_code'],
+    ));
+    exit(2);
+}
+
+try {
+    $provider = $registry->provider($row, allowTestInProduction: true);
+} catch (TransportRefused | ProviderRefused $e) {
+    fwrite(STDERR, 'no se puede probar "' . $providerCode . '": ' . $e->getMessage() . "\n");
+    exit(2);
+}
+
+$chainPem = $provider->caChainPem();
+if ($chainPem === null) {
+    $detail = 'el proveedor no tiene cadena CA registrada: sin su cadena no se puede comprobar la firma del token';
+    $registry->recordConformance($providerCode, false, $detail);
+    fwrite(STDERR, 'NO CONFORME · ' . $providerCode . ': ' . $detail . "\n");
+    exit(1);
+}
+
+// Registro sintético: no es una marca de nadie. Lo único que se manda al proveedor es su
+// SHA-256 (y un uuid para que el sello tenga a quién pertenecer, que no se guarda en ningún
+// sitio). Se imprime para que cualquiera pueda recalcularlo.
+$nonce = (string) random_int(1, PHP_INT_MAX);
+$synthetic = 'openclockin/psc-conformance/v1|' . (string) $row['code'] . '|' . $nonce;
+$hash = hash('sha256', $synthetic);
+
+$startedAt = microtime(true);
+$outcome = $provider->seal(Uuid::v4(), $hash, $nonce);
+$elapsedMs = (int) round((microtime(true) - $startedAt) * 1000);
+
+$verified = null;
+$verificationDetail = '';
+$token = null;
+
+if ($outcome->isSealed() && $outcome->seal !== null) {
+    $token = $outcome->seal;
+    // La prueba de verdad: la firma del token la acepta openssl con la cadena DE ESTE
+    // proveedor. Que la guardemos no basta; que la acepte una implementación que no
+    // escribimos nosotros, sí.
+    $verification = OpensslTimestamp::fromEnvironment()->withCaPem($chainPem)->verify($token->tokenDer, $hash);
+    $verified = $verification['status'] === 'ok';
+    $verificationDetail = $verification['detail'];
+}
+
+$ok = $verified === true;
+$detail = $ok
+    ? 'openssl ts -verify acepta el token con la cadena del proveedor (' . $verificationDetail . ')'
+    : ($token === null
+        ? 'no se obtuvo constancia: ' . $outcome->detail
+        : 'openssl ts -verify NO acepta el token con la cadena del proveedor (' . $verificationDetail . ')');
+
+try {
+    $registry->recordConformance($providerCode, $ok, $detail);
+} catch (ProviderRefused $e) {
+    fwrite(STDERR, 'error al guardar el resultado: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+
+$row = $registry->row($providerCode) ?? $row;
+
+if ($asJson) {
+    fwrite(STDOUT, json_encode([
+        'provider' => (string) $row['code'],
+        'psc_code' => (string) $row['psc_code'],
+        'environment' => (string) $row['environment'],
+        'record_hash' => $hash,
+        'ok' => $ok,
+        'detail' => $detail,
+        'openssl' => $verified === null ? 'sin token' : ($verified ? 'ok' : 'failed'),
+        'serial_number' => $token?->serialNumber,
+        'gen_time' => $token?->genTime->format('Y-m-d\TH:i:s.u\Z'),
+        'ca_chain_sha256' => hash('sha256', $chainPem),
+        'elapsed_ms' => $elapsedMs,
+    ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+    exit($ok ? 0 : 1);
+}
+
+fwrite(STDOUT, "conformidad de PSC · " . (string) $row['code'] . "\n");
+fwrite(STDOUT, sprintf("  prestador        %s\n", (string) $row['name']));
+fwrite(STDOUT, sprintf("  razón social     %s\n", (string) $row['legal_name']));
+fwrite(STDOUT, sprintf(
+    "  acreditación DOF %s\n",
+    $row['dof_accredited_on'] === null
+        ? '— (TSA de pruebas: no es un PSC acreditado)'
+        : (string) $row['dof_accredited_on'],
+));
+fwrite(STDOUT, sprintf("  entorno          %s\n", (string) $row['environment']));
+fwrite(STDOUT, sprintf("  endpoint         %s\n", (string) $row['endpoint']));
+fwrite(STDOUT, sprintf("  política         %s\n", $row['policy_oid'] === null ? '— (la que elija el proveedor)' : (string) $row['policy_oid']));
+fwrite(STDOUT, sprintf("  cadena           sha256:%s (%d certificado(s))\n", hash('sha256', $chainPem), substr_count($chainPem, 'BEGIN CERTIFICATE')));
+fwrite(STDOUT, sprintf("  registro         sintético sha256:%s\n", $hash));
+
+if ($token !== null) {
+    fwrite(STDOUT, sprintf(
+        "  token            serial=%s genTime=%s\n",
+        $token->serialNumber,
+        $token->genTime->format('Y-m-d\TH:i:s.u\Z'),
+    ));
+}
+
+fwrite(STDOUT, sprintf("  openssl ts -verify -digest %s -CAfile <cadena del proveedor>\n", $hash));
+
+if ($ok) {
+    fwrite(STDOUT, "resultado: CONFORME (" . $verificationDetail . ")\n");
+    fwrite(STDOUT, sprintf(
+        "guardado: conformidad aprobada el %s · ya se puede activar su producción con bin/seal-provider --activate=<code>\n",
+        (string) $row['conformance_tested_at'],
+    ));
+    exit(0);
+}
+
+fwrite(STDOUT, 'resultado: NO CONFORME · ' . $detail . "\n");
+exit(1);

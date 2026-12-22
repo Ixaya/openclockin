@@ -1,0 +1,158 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * php bin/seal-provider [--list] [--add=<fichero.json>] [--activate=<code>] [--json]
+ *
+ * El registro de proveedores de sellado, desde la línea de órdenes. Es la misma pieza que
+ * usará el panel del administrador (`ProviderRegistry`): lo que aquí se hace no es un atajo
+ * por SQL, pasa por las mismas reglas.
+ *
+ *   --list             qué hay registrado, quién está activo y quién tiene conformidad
+ *   --add=<json>       da de alta un proveedor (nunca queda activo)
+ *   --activate=<code>  elige el proveedor de esta instancia
+ *
+ * El alta lleva nombre, razón social, fecha de acreditación en el DOF, endpoint, política,
+ * cadena CA y forma de autenticarse. **No se puede** dar de alta una URL suelta: sin saber de
+ * quién es y cómo se verifica su firma, un sello no acredita nada.
+ *
+ * Activar un proveedor de producción exige que `bin/psc-conformance` haya aprobado su entorno
+ * de pruebas (o el del mismo prestador). Sin esa prueba, esto sale con 2 y el trigger de la
+ * base impide el atajo por SQL.
+ *
+ * Códigos de salida: 0 bien · 1 error inesperado · 2 el registro no lo permite · 3 uso.
+ */
+
+use OpenClockIn\Db;
+use OpenClockIn\Seal\ProviderRefused;
+use OpenClockIn\Seal\ProviderRegistry;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+$list = true;
+$add = null;
+$activate = null;
+$asJson = false;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if ($argument === '--list') {
+        $list = true;
+    } elseif (str_starts_with($argument, '--add=')) {
+        $add = substr($argument, 6);
+        $list = false;
+    } elseif (str_starts_with($argument, '--activate=')) {
+        $activate = substr($argument, 11);
+        $list = false;
+    } elseif ($argument === '--json') {
+        $asJson = true;
+    } elseif ($argument === '--help' || $argument === '-h') {
+        fwrite(STDOUT, "uso: bin/seal-provider [--list] [--add=<fichero.json>] [--activate=<code>] [--json]\n");
+        exit(0);
+    } else {
+        fwrite(STDERR, "argumento desconocido: {$argument}\n");
+        exit(3);
+    }
+}
+
+try {
+    $pdo = Db::fromEnv();
+} catch (Throwable $e) {
+    fwrite(STDERR, 'error: no se pudo conectar a la base: ' . $e->getMessage() . "\n");
+    exit(1);
+}
+
+$registry = ProviderRegistry::fromEnvironment($pdo);
+
+if ($add !== null) {
+    if (! is_file($add)) {
+        fwrite(STDERR, 'error: no existe el fichero ' . $add . "\n");
+        exit(3);
+    }
+
+    $raw = file_get_contents($add);
+    $fields = is_string($raw) ? json_decode($raw, true) : null;
+    if (! is_array($fields)) {
+        fwrite(STDERR, 'error: ' . $add . " no es un objeto JSON\n");
+        exit(3);
+    }
+
+    /** @var array<string, mixed> $fields */
+    try {
+        $code = $registry->register($fields);
+    } catch (ProviderRefused $e) {
+        fwrite(STDERR, 'rechazado: ' . $e->getMessage() . "\n");
+        exit(2);
+    }
+
+    fwrite(STDOUT, 'registrado: ' . $code . " (no queda activo)\n");
+    fwrite(STDOUT, "siguiente paso: probar su entorno de pruebas con bin/psc-conformance --provider=" . $code . "\n");
+    exit(0);
+}
+
+if ($activate !== null) {
+    try {
+        $registry->activate($activate);
+    } catch (ProviderRefused $e) {
+        fwrite(STDERR, 'rechazado: ' . $e->getMessage() . "\n");
+        exit(2);
+    }
+
+    fwrite(STDOUT, 'activo: ' . $activate . "\n");
+    $row = $registry->row($activate);
+    if ($row !== null && $row['environment'] === ProviderRegistry::ENVIRONMENT_PRODUCTION && $row['conformance_tested_at'] === null) {
+        fwrite(STDERR, "aviso: se activó sin conformidad propia; la que consta es la de su entorno de pruebas\n");
+    }
+    exit(0);
+}
+
+$rows = $registry->all();
+
+if ($asJson) {
+    fwrite(STDOUT, json_encode($rows, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+    exit(0);
+}
+
+if ($rows === []) {
+    fwrite(STDOUT, "no hay ningún proveedor registrado\n");
+    fwrite(STDOUT, "  el sellado usa la configuración del entorno (OPENCLOCKIN_PSC_URL) hasta que registre uno\n");
+    exit(0);
+}
+
+fwrite(STDOUT, "proveedores de sellado\n");
+
+foreach ($rows as $row) {
+    fwrite(STDOUT, sprintf(
+        "%s %-22s %-11s %s\n",
+        $row['active'] === true ? '*' : ' ',
+        (string) $row['code'],
+        (string) $row['environment'],
+        (string) $row['name'],
+    ));
+    fwrite(STDOUT, sprintf("    razón social   %s\n", (string) $row['legal_name']));
+    fwrite(STDOUT, sprintf(
+        "    DOF            %s\n",
+        $row['dof_accredited_on'] === null
+            ? '— (no es un PSC acreditado: TSA de pruebas)'
+            : (string) $row['dof_accredited_on'],
+    ));
+    fwrite(STDOUT, sprintf("    endpoint       %s\n", (string) $row['endpoint']));
+    fwrite(STDOUT, sprintf(
+        "    política       %s · cadena %s · auth %s%s\n",
+        $row['policy_oid'] === null ? '—' : (string) $row['policy_oid'],
+        $row['has_ca_chain'] === true ? 'sí' : 'NO',
+        (string) $row['auth_kind'],
+        $row['auth_secret_ref'] === null ? '' : ' (secreto: ' . (string) $row['auth_secret_ref'] . ')',
+    ));
+    fwrite(STDOUT, sprintf(
+        "    conformidad    %s\n",
+        match (true) {
+            $row['conformance_ok'] === true => 'CONFORME el ' . (string) $row['conformance_tested_at'],
+            $row['conformance_ok'] === false => 'FALLÓ el ' . (string) $row['conformance_tested_at'] . ' · ' . (string) $row['conformance_detail'],
+            default => 'sin probar (no se puede activar en producción)',
+        },
+    ));
+}
+
+exit(0);

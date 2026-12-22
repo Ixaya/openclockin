@@ -7,6 +7,10 @@
 #
 # Uso: scripts/make-local-tsa.sh [directorio]     (por omisión: var/local-tsa)
 #
+# `LOCAL_TSA_POLICY` fija la política (OID) que la TSA anuncia y acepta; por omisión
+# `1.2.3.4.1`. Sirve para tener dos TSAs de pruebas con políticas distintas y comprobar que
+# el producto sella con una o con otra según lo que diga el registro de proveedores.
+#
 # El directorio no se versiona. En producción esto no se usa: con APP_ENV=production el
 # producto se niega a sellar con el transporte de fixtures.
 set -euo pipefail
@@ -14,6 +18,14 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIR=${1:-$ROOT/var/local-tsa}
 OPENSSL=${OPENSSL:-openssl}
+POLICY=${LOCAL_TSA_POLICY:-1.2.3.4.1}
+
+case "$POLICY" in
+    *[!0-9.]*|.*|*.|*..*|"")
+        echo "LOCAL_TSA_POLICY no es un OID: $POLICY" >&2
+        exit 2
+        ;;
+esac
 
 mkdir -p "$DIR"
 DIR=$(cd "$DIR" && pwd)
@@ -41,8 +53,8 @@ signer_cert = \$dir/tsa.crt
 certs = \$dir/tsa.crt
 signer_key = \$dir/tsa.key
 signer_digest = sha256
-default_policy = 1.2.3.4.1
-other_policies = 1.2.3.4.1
+default_policy = $POLICY
+other_policies = $POLICY
 digests = sha256
 accuracy = secs:1
 ordering = yes
