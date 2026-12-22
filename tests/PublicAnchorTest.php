@@ -7,6 +7,7 @@ namespace OpenClockIn\Tests;
 use OpenClockIn\Anchor\AnchorProof;
 use OpenClockIn\Anchor\AnchorStore;
 use OpenClockIn\Anchor\OtsProof;
+use OpenClockIn\Anchor\SealLevel;
 use OpenClockIn\ChainVerifier;
 use OpenClockIn\EvidenceReceipt;
 use OpenClockIn\Ledger;
@@ -78,6 +79,31 @@ final class PublicAnchorTest extends LedgerTestCase
         self::assertCount(1, $report['anchors']);
         self::assertSame('public_anchor', $report['anchors'][0]['level']);
         self::assertSame('pending', $report['anchors'][0]['state']);
+    }
+
+    public function testTheSealTravelsWithThePhraseOfItsLevelAndStillExplainsItselfWithoutIt(): void
+    {
+        $punchUid = $this->anchoredPunch();
+        $this->insertTestSeal($punchUid, 'test');
+
+        $document = $this->receiptDocument($punchUid);
+        $verifier = new ChainVerifier(null);
+
+        self::assertSame(SealLevel::statement('test'), $document['seal']['statement'], 'el sello viaja con la frase de su nivel, no sólo con el código');
+        self::assertStringContainsString('no debe usarse como prueba', $document['seal']['statement']);
+
+        $report = $verifier->verifyDocument($document);
+        self::assertSame(SealLevel::statement('test'), $report['seal']['statement']);
+        $verdict = EvidenceReceipt::verdictOf($report);
+
+        // Un recibo emitido antes de que el sello llevara la frase sigue verificándose y sigue
+        // explicándose: se recupera del nivel. El campo es aditivo, no cambia el veredicto.
+        $old = $document;
+        unset($old['seal']['statement']);
+        $oldReport = $verifier->verifyDocument($old);
+
+        self::assertSame(SealLevel::statement('test'), $oldReport['seal']['statement'], 'el nivel basta para recuperar la frase');
+        self::assertSame($verdict, EvidenceReceipt::verdictOf($oldReport), 'un recibo viejo no cambia de veredicto');
     }
 
     /** Criterio: en la prueba no viaja ningún dato de la persona; sólo la huella. */

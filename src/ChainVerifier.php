@@ -150,7 +150,15 @@ final class ChainVerifier
 
             // El nivel viaja con la constancia: un token de una TSA de pruebas no se presenta
             // como constancia NOM-151, y el recibo tiene que poder decirlo años después.
-            $sealReport['level'] = $this->stringField($sealDocument, 'level');
+            $level = $this->stringField($sealDocument, 'level');
+            $sealReport['level'] = $level;
+
+            // Y viaja con su frase. Un recibo emitido antes de que el sello la llevara se
+            // explica igual: se toma la del catálogo para su nivel, sin tocar el veredicto.
+            $declared = $this->stringField($sealDocument, 'statement');
+            $sealReport['statement'] = $declared !== ''
+                ? $declared
+                : (in_array($level, SealLevel::ALL, true) ? SealLevel::statement($level) : '');
 
             // El refrendo sella el token del sello (A.4.2.f), no la marca.
             foreach ($this->arrayField($document, 'seal_refreshes') as $refreshDocument) {

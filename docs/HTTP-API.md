@@ -307,6 +307,7 @@ en papel y lo pueda comprobar **sin nuestra base y sin nuestra red**.
   },
   "seal": {
     "gen_time": "2026-12-13T07:47:09.000000Z", "message_imprint": "<el mismo sha256>",
+    "level": "psc_nom151", "statement": "Constancia de conservación NOM-151: …",
     "policy_oid": "…", "serial_number": "…", "token": "<base64 del token, tal cual llegó del PSC>",
     "token_sha256": "…", "tsa_subject": "…"
   },
@@ -328,7 +329,10 @@ en papel y lo pueda comprobar **sin nuestra base y sin nuestra red**.
 
   `seal` es `null` mientras la marca no tenga constancia: el recibo se sirve igual y se
   verifica como «marca sin constancia», no como error. `seal.level` dice qué nivel tiene ese
-  token (`psc_nom151` o `test`), y `anchors` (lista, puede ir vacía) lleva las pruebas de
+  token (`psc_nom151` o `test`) y `seal.statement` lleva su frase completa: `level` solo no
+  significa nada fuera del producto y el recibo se lee años después. La frase es la misma del
+  catálogo del anclaje (`SealLevel::STATEMENTS`), así que una corrección de redacción se aplica a
+  las dos pruebas a la vez. `anchors` (lista, puede ir vacía) lleva las pruebas de
   anclaje público con su nivel (`public_anchor`), su estado (`pending` / `confirmed`), la
   frase que las presenta (`statement`) y una nota que explica cómo comprobarla sin nosotros
   (`note`): un anclaje público **nunca** se presenta como constancia

@@ -172,6 +172,16 @@ if ($report['seal'] !== null) {
     /** @var array<string, mixed> $seal */
     $seal = $report['seal'];
     printf("sello        %s · nivel %s\n", (string) $seal['gen_time'], (string) ($seal['level'] ?? '(sin declarar)'));
+
+    // La frase del nivel: qué significa ese `level` cuando el recibo se lee años después.
+    // Va antes del instante acreditado, igual que en los anclajes.
+    $statement = (string) ($seal['statement'] ?? '');
+    if ($statement !== '') {
+        foreach (explode("\n", wordwrap('nivel: ' . $statement, 94, "\n", false)) as $line) {
+            printf("             %s\n", $line);
+        }
+    }
+
     foreach (explode("\n", wordwrap($attests['gen_time'] ?? EvidenceReceipt::ATTESTED['gen_time'], 94, "\n", false)) as $line) {
         printf("             %s\n", $line);
     }

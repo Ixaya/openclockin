@@ -271,12 +271,17 @@ final class Ledger
                 'site_code' => $punch['site_code'],
                 'worker_code' => $punch['worker_code'],
             ],
+            // El sello viaja con su nivel **y con su frase**: un recibo se lee años después y
+            // `level: psc_nom151` solo no dice qué significa. La frase sale del catálogo
+            // (`SealLevel::statement`), que es la única copia del texto: si el abogado cambia la
+            // redacción, cambia aquí y en los anclajes a la vez.
             'seal' => $seal === null ? null : [
                 'gen_time' => Instant::toCanonical(Instant::fromPg($seal['gen_time'])),
                 'level' => $seal['level'],
                 'message_imprint' => $seal['message_imprint'],
                 'policy_oid' => $seal['policy_oid'],
                 'serial_number' => $seal['serial_number'],
+                'statement' => SealLevel::statement($seal['level']),
                 'token' => $seal['token_b64'],
                 'token_sha256' => $seal['token_sha256'],
                 'tsa_subject' => $seal['tsa_subject'],

@@ -133,11 +133,19 @@ degrada a «verificado».
 última de cada una. Una marca con PSC y anclaje enseña las dos pruebas, cada una con su nivel:
 
 ```
-"seal":    { "level": "test", "token": "…", "gen_time": "…" }
+"seal":    { "level": "test", "token": "…", "gen_time": "…",
+             "statement": "Sello de pruebas: … no debe usarse como prueba" }
 "anchors": [ { "level": "public_anchor", "kind": "opentimestamps", "state": "pending",
                "note": "Esta prueba lleva sólo la huella SHA-256 …",
                "proof": "…", "statement": "Anclaje público: … no es una constancia NOM-151" } ]
 ```
+
+El sello viaja con su nivel **y con su frase** (`seal.statement`), tomada del mismo catálogo
+`SealLevel::STATEMENTS` que la del anclaje: un recibo leído tres años después tiene que decir qué
+significa `psc_nom151`, no sólo el código. El campo es aditivo: un recibo emitido antes de que
+existiera se verifica igual y `bin/verify-receipt` recupera la frase de su nivel. La nota
+(`note`) es sólo del anclaje: habla de la prueba `.ots` y de qué significa «pendiente de bloque»,
+y bajo un token de PSC sería falsa.
 
 Mejorar una prueba **no borra** la anterior: se inserta una fila nueva con `upgrades_uid` apuntando
 a ella. La pendiente se queda, porque su fecha dice cuándo se pidió el anclaje.
