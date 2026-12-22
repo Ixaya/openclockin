@@ -125,7 +125,7 @@ final class ProviderRegistry
                     ca_chain_pem IS NOT NULL AS has_ca_chain,
                     to_char(conformance_tested_at AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS"Z"\') AS conformance_tested_at,
                     conformance_ok, conformance_detail
-               FROM sealing_provider WHERE active'
+               FROM sealing_provider WHERE active AND kind = \'rfc3161\''
         );
         $row = $statement->fetch();
 

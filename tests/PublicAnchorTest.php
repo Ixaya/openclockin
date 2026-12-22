@@ -234,6 +234,24 @@ final class PublicAnchorTest extends LedgerTestCase
         $registry->activate('ots-demo');
     }
 
+    public function testTheHealthEndpointKeepsThePscAsTheProviderAndTheAnchorsApart(): void
+    {
+        $registry = ProviderRegistry::fromEnvironment($this->database->pdo());
+        $registry->register($this->pscFields());
+        $registry->activate('psc-alpha');
+        $registry->register($this->anchorFields());
+        $registry->activatePublicAnchor('ots-demo', ProviderRegistry::ANCHOR_CONFIRMATION);
+
+        $app = new \OpenClockIn\Http\App($this->database->pdo());
+        /** @var array<string, mixed> $payload */
+        $payload = json_decode($app->handle(new \OpenClockIn\Http\Request('GET', '/salud'))->body, true, 512, JSON_THROW_ON_ERROR);
+
+        self::assertSame('psc-alpha', $payload['sellado']['provider']['code'], 'el «proveedor» de /salud es el PSC');
+        self::assertSame('public_anchor', $payload['sellado']['anchor_providers'][0]['level']);
+        self::assertSame('opentimestamps', $payload['sellado']['anchor_providers'][0]['kind']);
+        self::assertSame(0, $payload['sellado']['anchors']['punches'], 'sin marcas todavía');
+    }
+
     public function testAnAnchorCannotBorrowTheIdentityOfAnAccreditedProvider(): void
     {
         $registry = ProviderRegistry::fromEnvironment($this->database->pdo());

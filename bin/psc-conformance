@@ -73,6 +73,19 @@ if ($row === null) {
     exit(3);
 }
 
+// Un anclaje público no tiene certificado que probar: la conformidad es del PSC y de nadie más.
+if ((string) $row['kind'] !== 'rfc3161') {
+    fwrite(STDERR, sprintf(
+        "no se puede probar \"%s\": es un anclaje público (kind=%s), no un PSC. La conformidad comprueba "
+        . "que un prestador acredita con su certificado, y un calendario o un registro no tiene ninguno. "
+        . "Su prueba es bin/verify-anchor%s\n",
+        $providerCode,
+        (string) $row['kind'],
+        '',
+    ));
+    exit(2);
+}
+
 // El entorno de producción de un PSC no se usa para pruebas: el registro sintético también
 // es un sello, y no se gasta el entorno real en comprobar que el real funciona. Se prueba
 // su entorno de pruebas (misma identidad de prestador, otro endpoint).
