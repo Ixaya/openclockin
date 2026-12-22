@@ -178,6 +178,21 @@ php bin/verify-chain --punch=<uid> --json
 with `openssl ts -verify`, not with our own code: if `openssl` is missing or no CA file is
 configured, the seal is reported as *not verified* rather than as good.
 
+To register a sealing provider and pick it for this instance (the list is the source of
+truth; a bare URL is never accepted):
+
+```sh
+php bin/seal-provider --list                    # who is registered, who is active, who passed
+php bin/seal-provider --add=seguridata.json      # register (never active on creation)
+php bin/psc-conformance --provider=seguridata    # seal a synthetic record and verify it
+php bin/seal-provider --activate=seguridata      # choose it for this instance
+```
+
+A provider only reaches production after `bin/psc-conformance` passes against its **test**
+endpoint and `openssl ts -verify` accepts the token with **that provider's** certificate chain.
+Each seal stores the chain it was issued under, so `bin/verify-chain` keeps verifying old seals
+after the instance moves to another PSC (`docs/SEALING.md` §5, in Spanish).
+
 To seal the marks that are still waiting for the PSC (run it from a timer, once a minute):
 
 ```sh
@@ -187,6 +202,9 @@ export OPENCLOCKIN_TSA_CAFILE=/path/to/psc-ca.pem
 php bin/seal-worker             # one pass over the work that is due
 php bin/seal-worker --status    # pending, age of the oldest one, last errors
 ```
+
+Those variables are the path for an installation with **no** provider registered; once one is
+active in the registry, its row wins and the `OPENCLOCKIN_PSC_*` variables are not read.
 
 With `APP_ENV=production` the worker refuses to use the local test TSA
 (`fixtures/local-tsa`): those tokens are signed with a self-signed certificate and are not

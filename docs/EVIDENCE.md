@@ -123,7 +123,10 @@ funciona en un servidor y falla en otro.
 4. que el sello comprometa **ese** hash;
 5. que el token guardado sea íntegro (`sha256`) y que **openssl** lo valide con
    `openssl ts -verify -token_in -digest <hash>` — es decir, no nos creemos a nosotros
-   mismos: la verificación externa la hace una implementación que no escribimos;
+   mismos: la verificación externa la hace una implementación que no escribimos. **Con la
+   cadena que se guardó junto al sello**, no con la CA configurada hoy: si la instancia cambió
+   de PSC, cada constancia se verifica con la cadena de quien la emitió, y la cadena guardada
+   tiene que ser la que se registró (`sello·cadena`, su `sha256`);
 6. que la política, el `serialNumber` y el `genTime` de las columnas sean **los que dice el
    token**: se releen del TSTInfo y se comparan uno a uno (`sello·política`, `sello·serial`,
    `sello·genTime`, y lo mismo en cada refrendo). Un token que no se deje leer es también un

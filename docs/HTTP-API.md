@@ -33,7 +33,7 @@ así que `composer install` puede exigir `--ignore-platform-req=ext-pdo_pgsql`.
 
 | Método | Ruta | Quién | Qué hace |
 |---|---|---|---|
-| `GET` | `/salud` | público | `{ok, ahora_utc, php}`. Sin sesión y sin tocar la base más que para la hora. |
+| `GET` | `/salud` | público | `{ok, ahora_utc, php, sellado}`. Sin sesión. `sellado` dice qué proveedor firma, cuánto hay en cola y cuándo fue el último sello bueno (`docs/SEALING.md` §5); si el diagnóstico falla, `ok` sigue en `true` y el motivo va en `sellado.error`. |
 | `GET` | `/entrar` | público | Formulario de entrada (`_csrf`, `codigo`, `contrasena`). |
 | `POST` | `/entrar` | público | Verifica contraseña. `303` → `/panel`, o `303` → `/entrar?error=<motivo>`. |
 | `POST` | `/salir` | sesión | Exige `_csrf`. Borra la sesión y la cookie. `303` → `/entrar`. |
