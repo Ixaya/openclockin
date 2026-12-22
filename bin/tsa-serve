@@ -1,0 +1,221 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * php bin/tsa-serve [opciones]
+ *
+ * La TSA **propia de la instancia**: un proveedor RFC 3161 completo (petición HTTP,
+ * `TimeStampResp` firmado, token con nonce y con certificado) que firma con la clave de
+ * esta instalación. **No es un PSC** y sus sellos no son constancias de conservación
+ * NOM-151: eso sólo lo emite un prestador acreditado por la Secretaría de Economía. Sirve
+ * para probar el camino completo de sellado sin contratar a nadie, para enseñar el
+ * producto con un token de verdad y para que un cliente selle con su propia clave.
+ *
+ * Antes de escuchar comprueba tres cosas y, si alguna falla, **no arranca**:
+ *
+ *   1. el directorio de la TSA está completo (`ca.crt`, `tsa.crt`, `tsa.key`, `tsa.cnf`,
+ *      `tsa-chain.pem`, `serial`);
+ *   2. la exposición es la segura: fuera de loopback hace falta `OPENCLOCKIN_TSA_SECRET`;
+ *   3. el reloj es el correcto: desfase contra NTP por debajo de
+ *      `OPENCLOCKIN_TSA_MAX_SKEW_SECONDS`. Una TSA con el reloj mal firma el pasado.
+ *
+ * La firma la hace `openssl ts -reply` (ver `src/Tsa/Signer.php`): este binario pone lo de
+ * alrededor —la compuerta, la credencial, la serie bajo candado—, no la criptografía.
+ *
+ * Opciones (las variables de entorno valen como omisión):
+ *   --dir=RUTA          directorio de la TSA      (OPENCLOCKIN_TSA_DIR, var/instance-tsa)
+ *   --bind=IP           IP en la que escuchar     (OPENCLOCKIN_TSA_BIND, 127.0.0.1)
+ *   --port=N            puerto TCP                (OPENCLOCKIN_TSA_PORT, 8318)
+ *   --ntp=host[:puerto],host2  servidores de hora (OPENCLOCKIN_TSA_NTP_SERVERS)
+ *   --max-skew=SEGUNDOS desfase admitido          (OPENCLOCKIN_TSA_MAX_SKEW_SECONDS, 5)
+ *   --allow-unsynced    arranca aunque no haya referencia de hora (sólo pruebas, nunca
+ *                       con APP_ENV=production)
+ *   --check             hace las tres comprobaciones y sale sin escuchar
+ *   --help
+ *
+ * La credencial **no** se pasa por argumento a propósito: la línea de órdenes de un
+ * proceso la lee cualquiera con `ps`. Va en `OPENCLOCKIN_TSA_SECRET`, de 32 caracteres o
+ * más, y exige `Authorization: Bearer <credencial>` en cada petición.
+ *
+ * Códigos de salida: 0 bien · 1 no se pudo escuchar · 2 configuración inválida · 3 reloj no
+ * fiable · 4 exposición insegura · 5 activos de la TSA incompletos.
+ */
+
+use OpenClockIn\Anchor\SealLevel;
+use OpenClockIn\Tsa\ClockGuard;
+use OpenClockIn\Tsa\ClockUntrusted;
+use OpenClockIn\Tsa\Handler;
+use OpenClockIn\Tsa\HttpServer;
+use OpenClockIn\Tsa\Signer;
+use OpenClockIn\Tsa\TsaConfig;
+use OpenClockIn\Tsa\UnsafeExposure;
+
+require __DIR__ . '/../vendor/autoload.php';
+
+const TSA_EXIT_CONFIG = 2;
+const TSA_EXIT_CLOCK = 3;
+const TSA_EXIT_EXPOSURE = 4;
+const TSA_EXIT_ASSETS = 5;
+
+$overrides = [];
+$checkOnly = false;
+
+foreach (array_slice($argv, 1) as $argument) {
+    if ($argument === '--help' || $argument === '-h') {
+        // La ayuda es el comentario de cabecera de este mismo fichero: una sola copia, la que
+        // se lee cuando alguien abre el binario.
+        $source = (string) file_get_contents(__FILE__);
+        $start = (int) strpos($source, '/*');
+        $end = (int) strpos($source, '*/', $start);
+        fwrite(STDOUT, trim(substr($source, $start + 2, max(0, $end - $start - 2))) . PHP_EOL);
+        exit(0);
+    }
+
+    if ($argument === '--check') {
+        $checkOnly = true;
+        continue;
+    }
+
+    if ($argument === '--allow-unsynced') {
+        $overrides['allow_unsynced'] = true;
+        continue;
+    }
+
+    $value = static function (string $argument, string $name): string {
+        return substr($argument, strlen('--' . $name . '='));
+    };
+
+    if (str_starts_with($argument, '--dir=')) {
+        $overrides['dir'] = $value($argument, 'dir');
+    } elseif (str_starts_with($argument, '--bind=')) {
+        $overrides['bind'] = $value($argument, 'bind');
+    } elseif (str_starts_with($argument, '--port=')) {
+        $overrides['port'] = (int) $value($argument, 'port');
+    } elseif (str_starts_with($argument, '--max-skew=')) {
+        $overrides['max_skew'] = (float) $value($argument, 'max-skew');
+    } elseif (str_starts_with($argument, '--ntp=')) {
+        $servers = [];
+        foreach (explode(',', $value($argument, 'ntp')) as $server) {
+            $server = trim($server);
+            if ($server !== '') {
+                $servers[] = $server;
+            }
+        }
+        $overrides['ntp'] = $servers;
+    } else {
+        fwrite(STDERR, 'argumento desconocido: ' . $argument . ' (pruebe --help)' . PHP_EOL);
+        exit(TSA_EXIT_CONFIG);
+    }
+}
+
+try {
+    $config = TsaConfig::fromEnvironment($overrides);
+} catch (Throwable $exception) {
+    fwrite(STDERR, 'configuración inválida: ' . $exception->getMessage() . PHP_EOL);
+    exit(TSA_EXIT_CONFIG);
+}
+
+$production = strtolower((string) getenv('APP_ENV')) === 'production';
+if ($production && $config->allowUnsynced) {
+    fwrite(STDERR, 'configuración inválida: --allow-unsynced no se admite con APP_ENV=production; '
+        . 'una TSA en producción sin referencia de hora no puede afirmar la hora que firma' . PHP_EOL);
+    exit(TSA_EXIT_CONFIG);
+}
+
+$signer = new Signer($config->directory, $config->openssl);
+
+// 1. Los activos. Se listan todos los que faltan, no el primero.
+$missing = array_values(array_unique(array_merge(
+    $signer->missingAssets(),
+    $signer->missingForVerification(),
+)));
+if ($missing !== []) {
+    fwrite(STDERR, sprintf(
+        'no arranco: la TSA de %s está incompleta (falta %s). Genérela con: %s' . PHP_EOL,
+        $config->directory,
+        implode(', ', $missing),
+        'scripts/make-instance-tsa.sh ' . $config->directory,
+    ));
+    exit(TSA_EXIT_ASSETS);
+}
+
+// 2. La exposición.
+try {
+    $config->assertSafeExposure();
+} catch (UnsafeExposure $exception) {
+    fwrite(STDERR, 'no arranco: ' . $exception->getMessage() . PHP_EOL);
+    exit(TSA_EXIT_EXPOSURE);
+}
+
+// 3. El reloj.
+$clockOk = true;
+$clockDetail = 'no comprobado';
+try {
+    $clock = (new ClockGuard())->assertTrustworthy($config->ntpServers, $config->maxSkewSeconds);
+    $clockDetail = $clock['detail'];
+} catch (ClockUntrusted $exception) {
+    if (! $config->allowUnsynced) {
+        fwrite(STDERR, 'no arranco: ' . $exception->getMessage() . PHP_EOL);
+        fwrite(STDERR, '  si el problema es que esta máquina no alcanza ningún servidor NTP, '
+            . 'dé uno alcanzable con OPENCLOCKIN_TSA_NTP_SERVERS o --ntp=host:puerto.' . PHP_EOL);
+        exit(TSA_EXIT_CLOCK);
+    }
+
+    $clockOk = false;
+    $clockDetail = 'SIN COMPROBAR (--allow-unsynced): ' . $exception->getMessage();
+}
+
+$policy = $signer->policy();
+if ($policy === '') {
+    fwrite(STDERR, 'no arranco: tsa.cnf no declara default_policy; sin política no se puede decir '
+        . 'con qué OID se está sellando' . PHP_EOL);
+    exit(TSA_EXIT_ASSETS);
+}
+
+fwrite(STDOUT, sprintf(
+    "OpenClockIn · TSA propia de la instancia\n"
+    . "  directorio: %s\n"
+    . "  política:   %s\n"
+    . "  serie:      %s\n"
+    . "  escucha en: %s:%d\n"
+    . "  credencial: %s\n"
+    . "  reloj:      %s\n"
+    . "  nivel:      %s — sello propio de la instancia: no es una constancia NOM-151\n",
+    $config->directory,
+    $policy,
+    $signer->serial(),
+    $config->bind,
+    $config->port,
+    $config->requiresAuthentication() ? 'sí (Authorization: Bearer …)' : 'no (sólo loopback)',
+    $clockDetail,
+    SealLevel::SELF_SIGNED,
+));
+
+if ($checkOnly) {
+    fwrite(STDOUT, "comprobaciones pasadas; no se escucha (--check)\n");
+    exit(0);
+}
+
+if (! $clockOk) {
+    fwrite(STDERR, 'aviso: se arranca sin referencia de hora; los sellos de este proceso afirman una '
+        . 'hora que nadie ha comprobado. No lo use fuera de pruebas.' . PHP_EOL);
+}
+
+$handler = new Handler(
+    $signer,
+    $config->secret,
+    [
+        'reloj' => $clockDetail,
+        'reloj_comprobado' => $clockOk,
+        'nivel' => SealLevel::SELF_SIGNED,
+    ],
+);
+
+try {
+    (new HttpServer($handler, $config->bind, $config->port))->serve();
+} catch (Throwable $exception) {
+    fwrite(STDERR, 'error: ' . $exception->getMessage() . PHP_EOL);
+    exit(1);
+}
