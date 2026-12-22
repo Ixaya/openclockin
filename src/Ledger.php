@@ -138,9 +138,11 @@ final class Ledger
     {
         $statement = $this->pdo->prepare(
             'INSERT INTO seal
-                 (punch_uid, message_imprint, hash_algorithm, policy_oid, serial_number, gen_time, tsa_subject, token, token_sha256)
+                 (punch_uid, message_imprint, hash_algorithm, policy_oid, serial_number, gen_time, tsa_subject, token, token_sha256,
+                  provider_code, ca_chain_pem, ca_chain_sha256)
              VALUES
-                 (:punch_uid, decode(:imprint, \'hex\'), \'sha256\', :policy_oid, :serial_number, :gen_time, :tsa_subject, decode(:token, \'hex\'), decode(:token_sha256, \'hex\'))'
+                 (:punch_uid, decode(:imprint, \'hex\'), \'sha256\', :policy_oid, :serial_number, :gen_time, :tsa_subject, decode(:token, \'hex\'), decode(:token_sha256, \'hex\'),
+                  :provider_code, :ca_chain_pem, decode(:ca_chain_sha256, \'hex\'))'
         );
         $statement->bindValue(':punch_uid', $seal->punchUid);
         $statement->bindValue(':imprint', $seal->messageImprintHex);
@@ -150,6 +152,14 @@ final class Ledger
         $statement->bindValue(':tsa_subject', $seal->tsaSubject);
         $statement->bindValue(':token', bin2hex($seal->tokenDer));
         $statement->bindValue(':token_sha256', hash('sha256', $seal->tokenDer));
+        // La cadena del proveedor se guarda CON la constancia: es lo que permite verificarla
+        // dentro de dos años, cuando la instancia ya selle con otro PSC.
+        $statement->bindValue(':provider_code', $seal->providerCode);
+        $statement->bindValue(':ca_chain_pem', $seal->caChainPem);
+        $statement->bindValue(
+            ':ca_chain_sha256',
+            $seal->caChainPem === null ? null : hash('sha256', $seal->caChainPem),
+        );
         $statement->execute();
     }
 

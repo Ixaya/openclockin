@@ -12,12 +12,20 @@ use RuntimeException;
  * No se reimplementa CMS ni la verificación de firma: eso lo hace `openssl ts`, que
  * además compara la huella del token (`-digest`) con la que esperamos. Si openssl no
  * está disponible, se dice y la cadena queda "sin verificar", no "correcta".
+ *
+ * La CA se puede dar de dos formas y la diferencia importa:
+ *   · `$caFile`, una ruta del sistema (`OPENCLOCKIN_TSA_CAFILE`, `--cafile`): sirve para la
+ *     instalación entera y cambia el día que se cambia de PSC;
+ *   · `$caPem`, la cadena **del sello que se está verificando** (la que quedó guardada con
+ *     él): es la que permite verificar un token de hace dos años después de haber cambiado
+ *     de proveedor. Cuando viene, manda ésta y no la de la configuración.
  */
 final class OpensslTimestamp
 {
     public function __construct(
         private readonly string $binary = 'openssl',
         private readonly ?string $caFile = null,
+        private readonly ?string $caPem = null,
     ) {
     }
 
@@ -38,6 +46,15 @@ final class OpensslTimestamp
     }
 
     /**
+     * La misma verificación, pero con la cadena que se le dé (la del sello) en vez de la de
+     * la configuración. Conserva el binario configurado.
+     */
+    public function withCaPem(string $caPem): self
+    {
+        return new self($this->binary, null, $caPem);
+    }
+
+    /**
      * @return array{status: string, detail: string}
      *         status: ok | failed | skipped
      */
@@ -46,12 +63,31 @@ final class OpensslTimestamp
         if (! $this->available()) {
             return ['status' => 'skipped', 'detail' => 'openssl no está disponible en este servidor'];
         }
-        if ($this->caFile === null) {
+
+        $caFile = $this->caFile;
+        $chainPath = null;
+        if ($this->caPem !== null) {
+            $chainPath = tempnam(sys_get_temp_dir(), 'tsca');
+            if ($chainPath === false) {
+                throw new RuntimeException('No se pudo crear un fichero temporal para la cadena CA');
+            }
+            file_put_contents($chainPath, $this->caPem);
+            $caFile = $chainPath;
+        }
+
+        if ($caFile === null) {
+            if ($chainPath !== null) {
+                @unlink($chainPath);
+            }
+
             return ['status' => 'skipped', 'detail' => 'sin CA del PSC (`--cafile` o `OPENCLOCKIN_TSA_CAFILE`): no se puede verificar la firma del token'];
         }
 
         $path = tempnam(sys_get_temp_dir(), 'tsr');
         if ($path === false) {
+            if ($chainPath !== null) {
+                @unlink($chainPath);
+            }
             throw new RuntimeException('No se pudo crear un fichero temporal para el token');
         }
         file_put_contents($path, $tokenDer);
@@ -59,10 +95,13 @@ final class OpensslTimestamp
         try {
             $result = $this->run([
                 $this->binary, 'ts', '-verify', '-token_in', '-in', $path,
-                '-digest', $expectedImprintHex, '-CAfile', $this->caFile,
+                '-digest', $expectedImprintHex, '-CAfile', $caFile,
             ]);
         } finally {
             @unlink($path);
+            if ($chainPath !== null) {
+                @unlink($chainPath);
+            }
         }
 
         return [

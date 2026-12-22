@@ -28,16 +28,29 @@ final class SealWorker
 {
     public function __construct(
         private readonly PDO $pdo,
-        private readonly SealClient $client,
+        private readonly SealingProvider $client,
         private readonly SealQueue $queue,
     ) {
     }
 
+    /**
+     * De dónde sale el sello, en este orden:
+     *
+     *  1. el proveedor **activo** del registro (`sealing_provider`), que es lo que elige el
+     *     administrador de la lista y lo que lleva la política, la cadena y la autenticación;
+     *  2. si no hay ninguno registrado todavía, la configuración del entorno
+     *     (`SealClient::fromEnvironment()`), que es como sellaba la v1.
+     *
+     * No hay una tercera vía y no se mezclan: en cuanto hay un proveedor activo, la base
+     * manda y las variables de entorno del PSC dejan de mirarse.
+     */
     public static function fromEnvironment(PDO $pdo): self
     {
+        $registry = ProviderRegistry::fromEnvironment($pdo);
+
         return new self(
             $pdo,
-            SealClient::fromEnvironment(),
+            $registry->activeOrNull() ?? SealClient::fromEnvironment(),
             SealQueue::fromEnvironment($pdo),
         );
     }

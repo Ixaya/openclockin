@@ -23,42 +23,77 @@ use OpenClockIn\Timestamp\TimestampException;
  * Un intento de sello: pide el token, lo comprueba contra la marca y lo traduce a un
  * desenlace que la cola pueda entender.
  *
+ * **Es la implementación RFC 3161 genérica del producto.** Los doce PSC acreditados en
+ * México hablan este mismo protocolo, así que no hay doce clientes: hay uno y doce filas en
+ * `sealing_provider` (que es lo que dice el endpoint, la política y la cadena). El código del
+ * proveedor y su cadena se copian a cada constancia emitida, para que un sello se siga
+ * verificando con la cadena de quien lo emitió aunque mañana se selle con otro.
+ *
  * Lo que **no** hace: fiarse del PSC. Un `granted` sólo se convierte en constancia si
  *   · la huella del token es exactamente el `record_hash` de la marca,
  *   · el algoritmo es SHA-256 (el único que la v1 produce),
  *   · el nonce es el que mandamos (la respuesta contesta a *esta* petición),
- *   · y, si hay CA configurada, `openssl` acepta la firma.
+ *   · y, si hay cadena del proveedor, `openssl` acepta la firma.
  *
  * Lo que sí hace, y es la parte que se pidió: un `rejection` **no** es un error fatal de la
  * marca. Un PSC que dice «ahora no» deja la marca en cola para volver a intentarlo, y sólo
  * se manda a revisión humana cuando el rechazo es de los que no cambian reintentando
  * (política, algoritmo, formato) o cuando el token no compromete la huella que se le pidió.
  */
-final class SealClient
+final class SealClient implements SealingProvider
 {
     /** Tres días de espera entre intentos no es un problema: la marca no caduca. */
     public function __construct(
         private readonly TimestampTransport $transport,
         private readonly ?string $policyOid = null,
         private readonly ?OpensslTimestamp $verifier = null,
+        private readonly ?string $providerCode = null,
+        private readonly ?string $providerCaChain = null,
     ) {
     }
 
+    /**
+     * El camino de la v1, que sigue valiendo para una instalación sin registro de
+     * proveedores: todo sale del entorno. En cuanto hay un proveedor activo en la base, manda
+     * la base (`ProviderRegistry::activeOrNull()`).
+     */
     public static function fromEnvironment(): self
     {
         $config = PscConfig::fromEnvironment();
         $ca = getenv('OPENCLOCKIN_TSA_CAFILE');
+        $caFile = $ca === false || trim($ca) === '' ? null : trim($ca);
+
+        // La cadena con la que se verifica se guarda con cada sello: si mañana se contrata a
+        // otro PSC, los sellos de hoy tienen que seguir verificándose con ésta.
+        $chain = $caFile === null ? null : @file_get_contents($caFile);
 
         return new self(
             $config->transport(),
             $config->policyOid,
-            new OpensslTimestamp(caFile: $ca === false || trim($ca) === '' ? null : trim($ca)),
+            new OpensslTimestamp(caFile: $caFile),
+            'environment',
+            is_string($chain) && str_contains($chain, 'BEGIN CERTIFICATE') ? $chain : null,
         );
     }
 
     public function transport(): TimestampTransport
     {
         return $this->transport;
+    }
+
+    public function code(): string
+    {
+        return $this->providerCode ?? 'environment';
+    }
+
+    public function policyOid(): ?string
+    {
+        return $this->policyOid;
+    }
+
+    public function caChainPem(): ?string
+    {
+        return $this->providerCaChain;
     }
 
     /**
@@ -173,6 +208,8 @@ final class SealClient
             serialNumber: $tstInfo->serialNumber(),
             genTime: $tstInfo->genTime(),
             tsaSubject: $tstInfo->tsaSubject(),
+            providerCode: $this->code(),
+            caChainPem: $this->providerCaChain,
         );
 
         return SealOutcome::sealed($seal);

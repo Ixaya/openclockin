@@ -83,6 +83,14 @@ foreach ($report['punches'] as $punch) {
             $punch['seal']['policy_oid'],
             $punch['seal']['gen_time'],
         );
+        printf(
+            "  %-22s %s  %s\n",
+            'sello (proveedor)',
+            '—   ',
+            $punch['seal']['provider_code'] === null || $punch['seal']['provider_code'] === ''
+                ? 'sin proveedor declarado (sello anterior al registro de proveedores)'
+                : $punch['seal']['provider_code'],
+        );
     } else {
         printf("  %-22s %s  %s\n", 'sello', '—   ', 'sin constancia (pendiente de sellado)');
     }

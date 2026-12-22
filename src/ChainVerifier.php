@@ -384,7 +384,9 @@ final class ChainVerifier
                     to_char(gen_time AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\') AS gen_time_canon,
                     encode(message_imprint, \'hex\') AS message_imprint_hex,
                     encode(token_sha256, \'hex\') AS token_sha256_hex,
-                    encode(token, \'base64\') AS token_b64
+                    encode(token, \'base64\') AS token_b64,
+                    provider_code, ca_chain_pem,
+                    encode(ca_chain_sha256, \'hex\') AS ca_chain_sha256_hex
                FROM seal WHERE punch_uid = :uid',
             [':uid' => $uid],
         );
@@ -477,7 +479,29 @@ final class ChainVerifier
             $this->checkStampMetadata('sello', $tstInfo, $seal, $checks);
         }
 
-        $openssl = $this->timestampAuthority?->verify($token, $imprint)
+        // La cadena con la que se verifica es la DEL SELLO, no la de la configuración de hoy.
+        // Es lo que permite cambiar de PSC sin romper la evidencia anterior: un token emitido
+        // por A se comprueba con la cadena de A aunque la instancia ya selle con B.
+        $rawChain = (string) ($seal['ca_chain_pem'] ?? '');
+        $verifier = $this->timestampAuthority;
+
+        if (trim($rawChain) !== '') {
+            $declared = (string) ($seal['ca_chain_sha256_hex'] ?? '');
+            // Se compara byte a byte lo guardado: el hash se calculó sobre el PEM tal cual
+            // llegó del proveedor, saltos de línea incluidos.
+            $chainIsIntact = hash_equals($declared, hash('sha256', $rawChain));
+            $checks[] = $this->check(
+                'sello·cadena',
+                $chainIsIntact,
+                $chainIsIntact
+                    ? 'la cadena guardada con el sello es la que se registró (sha256:' . $declared . ')'
+                    : 'la cadena guardada con el sello NO corresponde a su sha256',
+            );
+
+            $verifier = new OpensslTimestamp(caPem: $rawChain);
+        }
+
+        $openssl = $verifier?->verify($token, $imprint)
             ?? ['status' => 'skipped', 'detail' => 'verificación externa no configurada'];
 
         $checks[] = $this->check(
@@ -488,11 +512,13 @@ final class ChainVerifier
 
         return [
             'uid' => $seal['uid'],
+            'provider_code' => $seal['provider_code'] ?? null,
             'policy_oid' => $seal['policy_oid'],
             'serial_number' => $seal['serial_number'],
             'gen_time' => $seal['gen_time'],
             'message_imprint' => $imprint,
             'token_sha256' => $tokenSha,
+            'ca_chain_sha256' => $seal['ca_chain_sha256_hex'] ?? null,
             'openssl' => $openssl['status'],
             'openssl_detail' => $openssl['detail'],
         ];

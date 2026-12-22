@@ -23,6 +23,8 @@ final class SealRecord
         public readonly string $serialNumber,
         public readonly DateTimeImmutable $genTime,
         public readonly ?string $tsaSubject = null,
+        public readonly ?string $providerCode = null,
+        public readonly ?string $caChainPem = null,
     ) {
         Uuid::assert($punchUid, 'seal.punch_uid');
         if ($tokenDer === '') {
@@ -36,6 +38,15 @@ final class SealRecord
         }
         if (preg_match('/^[0-9]+$/', $serialNumber) !== 1) {
             throw new InvalidArgumentException('serial_number debe ser un entero en decimal: ' . $serialNumber);
+        }
+        if ($providerCode !== null && preg_match('/^[a-z0-9][a-z0-9-]{1,63}$/', $providerCode) !== 1) {
+            throw new InvalidArgumentException('provider_code inválido: ' . $providerCode);
+        }
+        if ($caChainPem !== null && ! str_contains($caChainPem, 'BEGIN CERTIFICATE')) {
+            throw new InvalidArgumentException('La cadena CA del sello no es PEM: no contiene «BEGIN CERTIFICATE»');
+        }
+        if ($caChainPem !== null && $providerCode === null) {
+            throw new InvalidArgumentException('Una cadena CA sin proveedor no dice de quién es');
         }
     }
 }

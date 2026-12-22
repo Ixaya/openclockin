@@ -19,6 +19,8 @@ use OpenClockIn\Ledger;
 use OpenClockIn\LoginRejected;
 use OpenClockIn\PunchReader;
 use OpenClockIn\Role;
+use OpenClockIn\Seal\ProviderRegistry;
+use OpenClockIn\Seal\SealQueue;
 use OpenClockIn\Session;
 use OpenClockIn\Staff;
 use OpenClockIn\TipoMarca;
@@ -125,12 +127,49 @@ final class App
         return $response;
     }
 
+    /**
+     * `/salud`: lo que un operador necesita saber sin entrar al producto.
+     *
+     * Tres cosas del sellado, y ninguna cuesta más que un agregado:
+     *  · **quién firma** (el proveedor activo del registro, o «entorno» si la instalación
+     *    viene de la v1 y sigue con `OPENCLOCKIN_PSC_URL`);
+     *  · **si hay cola pendiente**, que es lo que crece cuando el PSC no contesta;
+     *  · **cuándo fue el último sello bueno**, que es lo que envejece cuando nadie mira.
+     *
+     * Si la base no está migrada o el registro falla, el healthcheck **no** se cae: dice
+     * `ok: true` con el diagnóstico en `null` y el motivo en `error` — un 503 aquí tumbaría
+     * la instalación por un problema de diagnóstico, y lo que hay que ver es justo el
+     * diagnóstico.
+     */
     private function health(): Response
     {
+        $sealing = ['provider' => null, 'queue' => null, 'source' => 'environment', 'error' => null];
+
+        try {
+            $registry = ProviderRegistry::fromEnvironment($this->pdo);
+            $row = $registry->activeRow();
+            if ($row !== null) {
+                $sealing['source'] = 'registry';
+                $sealing['provider'] = [
+                    'code' => (string) $row['code'],
+                    'name' => (string) $row['name'],
+                    'environment' => (string) $row['environment'],
+                    'policy_oid' => $row['policy_oid'],
+                    'has_ca_chain' => $row['has_ca_chain'] === true,
+                    'active' => true,
+                ];
+            }
+
+            $sealing['queue'] = (new SealQueue($this->pdo))->summary();
+        } catch (Throwable $e) {
+            $sealing['error'] = $e->getMessage();
+        }
+
         return Response::json([
             'ok' => true,
             'ahora_utc' => $this->serverInstant(),
             'php' => PHP_VERSION,
+            'sellado' => $sealing,
         ]);
     }
 

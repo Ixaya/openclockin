@@ -266,6 +266,32 @@ final class SealQueue
     }
 
     /**
+     * Lo que publica `/salud`: cuánto falta por sellar y cuándo fue el último sello bueno.
+     *
+     * Dos consultas de agregado y nada más: el diagnóstico se pide desde un healthcheck que
+     * corre cada pocos segundos, así que aquí no se recorre la cola ni se habla con el PSC.
+     *
+     * @return array{pending: int, review: int, last_sealed_at: string|null}
+     */
+    public function summary(): array
+    {
+        $row = $this->pdo->query(
+            'SELECT count(*) FILTER (WHERE state <> \'sealed\' AND NOT permanent) AS pending,
+                    count(*) FILTER (WHERE permanent) AS review,
+                    to_char(max(sealed_at) AT TIME ZONE \'UTC\', \'YYYY-MM-DD"T"HH24:MI:SS"Z"\') AS last_sealed_at
+               FROM seal_job'
+        )->fetch();
+        /** @var array<string, string|null>|false $row */
+        $row = $row === false ? [] : $row;
+
+        return [
+            'pending' => (int) ($row['pending'] ?? 0),
+            'review' => (int) ($row['review'] ?? 0),
+            'last_sealed_at' => isset($row['last_sealed_at']) ? (string) $row['last_sealed_at'] : null,
+        ];
+    }
+
+    /**
      * Marcas sin constancia y sin trabajo en cola. Tiene que ser siempre 0: si no lo es, algo
      * creó una marca sin pasar por `Ledger::appendPunch()` y esa marca no se sellaría nunca.
      */

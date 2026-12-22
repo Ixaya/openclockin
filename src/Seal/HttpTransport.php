@@ -35,10 +35,16 @@ final class HttpTransport implements TimestampTransport
     public const CONTENT_TYPE_QUERY = 'application/timestamp-query';
     public const CONTENT_TYPE_REPLY = 'application/timestamp-reply';
 
+    /**
+     * @param string|null $authorization valor ya montado de la cabecera (p. ej. «Basic …»)
+     * @param array<string, string> $sslOptions opciones extra del contexto TLS (mTLS)
+     */
     public function __construct(
         private readonly string $url,
         private readonly int $timeoutSeconds = 10,
         private readonly ?string $caFile = null,
+        private readonly ?string $authorization = null,
+        private readonly array $sslOptions = [],
     ) {
         if ($url === '') {
             throw new TransportRefused('HttpTransport necesita una URL de PSC');
@@ -68,6 +74,13 @@ final class HttpTransport implements TimestampTransport
             'User-Agent: OpenClockIn/1',
         ];
 
+        // La credencial del proveedor no se registra nunca: viaja en la cabecera y se acabó.
+        // Lo que llega aquí ya viene resuelto desde el registro (`ProviderRegistry`), que la
+        // lee del entorno; en la base no hay más que el NOMBRE del secreto.
+        if ($this->authorization !== null) {
+            $headers[] = 'Authorization: ' . $this->authorization;
+        }
+
         $options = [
             'http' => [
                 'method' => 'POST',
@@ -87,6 +100,11 @@ final class HttpTransport implements TimestampTransport
 
         if ($this->caFile !== null) {
             $options['ssl']['cafile'] = $this->caFile;
+        }
+
+        // Certificado de cliente (mTLS) y demás opciones del proveedor, si las hay.
+        foreach ($this->sslOptions as $key => $value) {
+            $options['ssl'][$key] = $value;
         }
 
         $body = @file_get_contents($this->url, false, stream_context_create($options));
