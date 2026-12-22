@@ -151,29 +151,46 @@ final class TsaServer
         }
         fclose($socket);
 
-        $split = strpos($raw, "\r\n\r\n");
-        if ($split === false) {
-            throw new RuntimeException('la TSA no devolvió una respuesta HTTP completa: ' . substr($raw, 0, 200));
-        }
+        return self::parse($raw);
+    }
 
-        $headBlock = substr($raw, 0, $split);
-        $lines = explode("\r\n", $headBlock);
-        $statusLine = (string) array_shift($lines);
-        preg_match('#^HTTP/1\.1 (\d{3})#', $statusLine, $matches);
-
-        $parsed = [];
-        foreach ($lines as $line) {
-            $separator = strpos($line, ':');
-            if ($separator !== false) {
-                $parsed[strtolower(trim(substr($line, 0, $separator)))] = trim(substr($line, $separator + 1));
+    /**
+     * @return array{status: int, headers: array<string, string>, body: string}
+     */
+    private static function parse(string $raw): array
+    {
+        // Una respuesta interina (`100 Continue`) viene antes de la de verdad: se salta.
+        while (true) {
+            $split = strpos($raw, "\r\n\r\n");
+            if ($split === false) {
+                throw new RuntimeException('la TSA no devolvió una respuesta HTTP completa: ' . substr($raw, 0, 200));
             }
-        }
 
-        return [
-            'status' => (int) ($matches[1] ?? 0),
-            'headers' => $parsed,
-            'body' => substr($raw, $split + 4),
-        ];
+            $headBlock = substr($raw, 0, $split);
+            $lines = explode("\r\n", $headBlock);
+            $statusLine = (string) array_shift($lines);
+            preg_match('#^HTTP/1\.1 (\d{3})#', $statusLine, $matches);
+            $status = (int) ($matches[1] ?? 0);
+
+            if ($status >= 100 && $status < 200) {
+                $raw = substr($raw, $split + 4);
+                continue;
+            }
+
+            $parsed = [];
+            foreach ($lines as $line) {
+                $separator = strpos($line, ':');
+                if ($separator !== false) {
+                    $parsed[strtolower(trim(substr($line, 0, $separator)))] = trim(substr($line, $separator + 1));
+                }
+            }
+
+            return [
+                'status' => $status,
+                'headers' => $parsed,
+                'body' => substr($raw, $split + 4),
+            ];
+        }
     }
 
     /** @return array<string, mixed> */

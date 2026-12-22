@@ -164,6 +164,45 @@ final class TsaServeTest extends TestCase
         self::assertSame(404, $this->server->request('POST', '/otra-cosa')['status']);
     }
 
+    public function testARequestThatAsksForContinueGetsItBeforeTheBody(): void
+    {
+        $request = new TimeStampRequest(
+            (string) hex2bin(hash('sha256', 'marca con expect-continue')),
+            $this->tsa->policy,
+            DigestAlgorithm::Sha256,
+            '77',
+            true,
+        );
+        $body = $request->toDer();
+
+        $socket = @stream_socket_client('tcp://127.0.0.1:' . $this->server->port(), $errorCode, $errorMessage, 5.0);
+        self::assertIsResource($socket, 'no se pudo conectar: ' . $errorMessage);
+        stream_set_timeout($socket, 10);
+
+        fwrite($socket, sprintf(
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/timestamp-query\r\n"
+            . "Expect: 100-continue\r\nContent-Length: %d\r\n\r\n",
+            strlen($body),
+        ));
+
+        $interim = (string) fread($socket, 64);
+        self::assertStringContainsString('100 Continue', $interim, 'el cliente que espera permiso tiene que recibirlo');
+
+        fwrite($socket, $body);
+        $raw = '';
+        while (! feof($socket)) {
+            $chunk = fread($socket, 8192);
+            if ($chunk === false) {
+                break;
+            }
+            $raw .= $chunk;
+        }
+        fclose($socket);
+
+        self::assertStringContainsString('HTTP/1.1 200 OK', $raw);
+        self::assertStringContainsString('application/timestamp-reply', $raw);
+    }
+
     public function testHealthIsPublicAndDeclaresWhatTheSealIsAndWhatItIsNot(): void
     {
         $health = $this->server->health();

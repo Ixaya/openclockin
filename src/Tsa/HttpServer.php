@@ -203,6 +203,13 @@ final class HttpServer
             return 'el cuerpo pasa del tope de ' . self::MAX_BODY_BYTES . ' bytes';
         }
 
+        // `curl` manda `Expect: 100-continue` en cuanto el cuerpo pasa de un kilobyte y espera
+        // un segundo antes de enviarlo si nadie contesta. Se contesta: una petición RFC 3161
+        // grande (con extensiones) no tiene por qué tardar un segundo de más.
+        if (isset($headers['expect']) && stripos($headers['expect'], '100-continue') !== false) {
+            @fwrite($client, "HTTP/1.1 100 Continue\r\n\r\n");
+        }
+
         $body = $rest;
         while (strlen($body) < $wanted) {
             $chunk = fread($client, $wanted - strlen($body));
