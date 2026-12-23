@@ -57,6 +57,11 @@ export async function pedirPhp(event: H3Event, ruta: string, opciones: OpcionesP
 
   const cookie = getHeader(event, 'cookie')
   if (cookie) cabeceras.cookie = cookie
+  // El esquema lo decidió quien terminó el TLS (Cloudflare, Traefik, el nginx de entrada).
+  // Sin reenviarlo, PHP ve `http`, se cree insegura la petición y emite la cookie de sesión
+  // sin `Secure`: la sesión viajaría también por una conexión en claro.
+  const proto = getHeader(event, 'x-forwarded-proto')
+  if (proto) cabeceras['x-forwarded-proto'] = proto
   if (opciones.tipo) cabeceras['content-type'] = opciones.tipo
 
   let respuesta: Response
