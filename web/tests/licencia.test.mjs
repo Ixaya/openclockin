@@ -10,6 +10,12 @@
  * No hace falta PostgreSQL ni PHP: la cáscara (pie y portada) se renderiza aunque el API no
  * conteste, y es ahí donde vive el enlace. Por eso usa `levantarInterfaz()`, no `levantar()`.
  *
+ * El valor esperado no es una constante de esta prueba: es el que declara **el entorno en el que
+ * se corre**. `levantarInterfaz()` hereda `process.env`, así que si quien instala el demo definió
+ * `NUXT_PUBLIC_SOURCE_URL=https://mi-copia…`, lo correcto —y lo que la AGPL §13 le pide— es que su
+ * despliegue sirva *esa* URL. Comparar contra el repositorio de origen convertiría un despliegue
+ * bien configurado en un rojo de la suite.
+ *
  * Requisito: `npm run build` en `web/`.
  */
 import { after, before, test } from 'node:test'
@@ -18,6 +24,14 @@ import { levantarInterfaz } from './support/entorno.mjs'
 
 /** El repositorio público de origen: el valor por defecto declarado en `nuxt.config.ts`. */
 const ORIGEN = 'https://github.com/Ixaya/openclockin'
+
+/**
+ * Lo que esta instalación tiene que servir: la variable que documenta el despliegue si está
+ * definida (Nuxt la aplica sobre `runtimeConfig.public.sourceUrl` sin recompilar), y el origen
+ * declarado si no. Se lee una sola vez, al arrancar la suite: es la referencia contra la que se
+ * miden los cuatro `href`, y no cambia a mitad de la corrida.
+ */
+const ESPERADO = process.env.NUXT_PUBLIC_SOURCE_URL ?? ORIGEN
 
 /** Las pantallas que llevan el pie (el kiosko no lo lleva: es un aparato, no una página). */
 const RUTAS = ['/', '/fichar', '/entrar', '/admin']
@@ -52,7 +66,11 @@ test('el enlace al código fuente se sirve con href, en las cuatro pantallas con
     for (const enlace of enlaces) {
       assert.equal(enlace.texto, 'Código fuente de esta versión', `${ruta}: cambió el texto del enlace`)
       assert.ok(enlace.href, `${ruta}: el enlace se sirve sin href (no es un enlace)`)
-      assert.equal(enlace.href, ORIGEN, `${ruta}: el href no apunta al repositorio de origen`)
+      assert.equal(
+        enlace.href,
+        ESPERADO,
+        `${ruta}: el href servido no es el que declara esta instalación (${ESPERADO})`
+      )
     }
   }
 })
