@@ -60,9 +60,10 @@ const ultimaDia = computed(() =>
         <time class="mono" :datetime="turno.inicioUtc">{{ inicio }}</time>
       </p>
       <p class="nota">Se cuenta desde la entrada; la comida y las pausas no suman.</p>
-      <noscript>
-        <p class="nota">Sin JavaScript la cifra es la de la carga de la página; recarga para verla al día.</p>
-      </noscript>
+      <!-- El aviso va como texto suelto, sin elementos dentro: con JavaScript el analizador HTML
+           deja el contenido de `<noscript>` como texto crudo y un elemento dentro desajusta la
+           hidratación (mismo caso que en `ComoVas`). -->
+      <noscript class="nota">Sin JavaScript la cifra es la de la carga de la página; recarga para verla al día.</noscript>
     </template>
 
     <template v-else>

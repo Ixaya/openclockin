@@ -100,10 +100,10 @@ const ultimaDia = computed(() =>
       <span class="comovas__valor">{{ duracion(acumulado) }}</span>
     </p>
 
+    <!-- El aviso va como texto suelto, sin elementos dentro: con JavaScript el analizador HTML deja
+         el contenido de `<noscript>` como texto crudo y un `<p>` dentro desajustaba la hidratación. -->
     <template v-if="turno">
-      <noscript>
-        <p class="nota">Sin JavaScript la cifra es la de la carga de la página; recarga para verla al día.</p>
-      </noscript>
+      <noscript class="nota">Sin JavaScript la cifra es la de la carga de la página; recarga para verla al día.</noscript>
     </template>
 
     <template v-else>
